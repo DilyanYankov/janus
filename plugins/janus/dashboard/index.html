@@ -775,6 +775,18 @@ document.addEventListener("click", (e) => {
   if (j) { e.preventDefault(); document.getElementById(j.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
 });
 
+// A click on the dimmed area beside the drawer closes it. The content fills the drawer, so only the
+// backdrop targets the dialog itself. The press must start there too: selecting text in a document
+// and letting go outside the drawer keeps it open.
+document.querySelectorAll("dialog.drawer").forEach(dlg => {
+  let downOnBackdrop = false;
+  dlg.addEventListener("mousedown", (e) => { downOnBackdrop = e.target === dlg; });
+  dlg.addEventListener("click", (e) => {
+    if (e.target === dlg && downOnBackdrop) dlg.close();
+    downOnBackdrop = false;
+  });
+});
+
 // Deep link: /?project=<path>&task=<T-001>&art=<file> opens that artifact (used by /janus:run).
 const deepLink = new URLSearchParams(location.search);
 
