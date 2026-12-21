@@ -232,16 +232,19 @@ def derive(root, tid):
             st["status"], st["mode"] = "awaiting-human", "wait"
             st["gate"] = {"stage": st["stage"], "kind": ev.get("gate"), "question": ev.get("question", ""),
                           "artifact": ev.get("artifact"), "artifact_sha": ev.get("artifact_sha"),
-                          "opened": ev["t"]}
+                          "opened": ev["t"], "followups": ev.get("followups", [])}
         elif kind == "decision":
             dec = ev["decision"]
             st["decisions"].append({"t": ev["t"], "stage": st["stage"], "decision": dec,
-                                    "note": ev.get("note", ""), "by": ev.get("by", "session")})
+                                    "note": ev.get("note", ""), "by": ev.get("by", "session"),
+                                    "answers": ev.get("answers", [])})
             if ev.get("by") == "dashboard":
                 st["pending_decision"] = {"t": ev["t"], "stage": st["stage"], "decision": dec,
-                                          "note": ev.get("note", "")}
+                                          "note": ev.get("note", ""), "answers": ev.get("answers", [])}
             if dec == "explain":
                 st["stages"][st["stage"]]["explanations"] = st["stages"][st["stage"]].get("explanations", 0) + 1
+                if st["gate"]:  # chosen once per gate: it is not offered again until the gate reopens
+                    st["gate"]["explained_at"] = ev["t"]
                 last_t = t
                 st["updated_at"] = ev["t"]
                 continue  # the gate stays open and the wait clock keeps running
@@ -496,10 +499,41 @@ def _hash(f):
     return hashlib.sha256(f.read_bytes()).hexdigest() if f.exists() else None
 
 
+def _load_followups(path):
+    """Follow-up questions asked after Approve, so the dashboard can ask them too:
+    [{id, question, options: [{label, description}], recommended: <option index>, multi: bool}]."""
+    try:
+        fus = json.loads(pathlib.Path(path).read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        die(f"--followups: cannot read {path}: {e}")
+    if not isinstance(fus, list) or len(fus) > 12:
+        die("--followups: expected a JSON list of at most 12 questions")
+    out, seen = [], set()
+    for n, f in enumerate(fus, 1):
+        opts = f.get("options") if isinstance(f, dict) else None
+        if not (isinstance(f, dict) and str(f.get("id", "")).strip() and str(f.get("question", "")).strip()
+                and isinstance(opts, list) and 1 <= len(opts) <= 6
+                and all(isinstance(o, dict) and str(o.get("label", "")).strip() for o in opts)):
+            die(f"--followups: question {n} needs an id, a question and 1-6 options, each with a label")
+        if f["id"] in seen:
+            die(f"--followups: id {f['id']} appears twice")
+        seen.add(f["id"])
+        rec = f.get("recommended", 0)
+        if not isinstance(rec, int) or not 0 <= rec < len(opts):
+            die(f"--followups: {f['id']}: recommended must be an option index")
+        out.append({"id": str(f["id"]), "question": str(f["question"]), "recommended": rec,
+                    "multi": bool(f.get("multi", False)),
+                    "options": [{"label": str(o["label"]), "description": str(o.get("description", ""))}
+                                for o in opts]})
+    return out
+
+
 def cmd_await(a):
     root = project_root(a.project)
     d = task_dir(root, a.id)
     ev = {"ev": "await", "gate": a.gate, "question": a.question or ""}
+    if a.followups:
+        ev["followups"] = _load_followups(a.followups)
     if a.artifact:
         # fingerprint what the human is shown, so approve can tell whether they edited it
         ev["artifact"], ev["artifact_sha"] = a.artifact, _hash(d / a.artifact)
@@ -508,7 +542,25 @@ def cmd_await(a):
     if a.gate == "hard":
         # the reminder lands next to the AskUserQuestion call, where options tend to drift
         print("Ask the gate question alone, with exactly these options in this order: "
-              "Approve | Explain simpler | Revise | Abort. Follow-ups come only after Approve.")
+              "Approve | Explain simpler | Revise | Abort. Once Explain simpler has been chosen at this gate, "
+              "ask again with Approve | Revise | Abort. Follow-ups come only after Approve.")
+
+
+def _settle(artifact, gate, answers, note, by):
+    """Append the gate's outcome to the approved artifact, so later stages read the settled version."""
+    if not artifact.exists():
+        return
+    qs = {f["id"]: f["question"] for f in gate.get("followups", [])}
+    where = "in the dashboard" if by == "dashboard" else "in the session"
+    lines = ["", "", f"## Settled at the {gate['stage']} gate", ""]
+    for x in answers:
+        ans = ", ".join(x["answer"]) if isinstance(x["answer"], list) else x["answer"]
+        how = "recommended; not answered" if x.get("recommended") else f"the human's answer, {where}"
+        lines.append(f"- **{x['id']}** {qs.get(x['id'], '')}: {ans} ({how})")
+    if note:
+        lines += ["", f"Note from the human: {note}"]
+    with open(artifact, "a") as f:
+        f.write("\n".join(lines) + "\n")
 
 
 def cmd_decide(a):
@@ -531,9 +583,34 @@ def cmd_decide(a):
             die(f"{a.id}'s gate changed since this answer was given; nothing recorded.")
         if decision == "explain" and gate.get("kind") != "hard":
             die("Explain simpler is offered only at hard gates.")
+        if decision == "explain" and gate.get("explained_at"):
+            die(f"Explain simpler was already chosen at this gate ({gate['explained_at']}); "
+                "it is offered again only when the gate reopens.")
+        answers = []
+        if a.answers:
+            try:
+                answers = json.loads(a.answers)
+            except json.JSONDecodeError:
+                die("--answers: expected JSON")
+            ids = {f["id"] for f in gate.get("followups", [])}
+            if not isinstance(answers, list) or not all(
+                    isinstance(x, dict) and x.get("id") in ids and isinstance(x.get("answer"), (str, list))
+                    for x in answers):
+                die("--answers: expected [{id, answer}] for this gate's follow-ups")
         if decision == "approve" and gate.get("artifact") and _hash(d / gate["artifact"]) != gate.get("artifact_sha"):
             decision = "edit"  # approved after the human changed the artifact
-        append_event(root, a.id, {"ev": "decision", "decision": decision, "note": note, "by": a.by})
+        if decision in ("approve", "edit") and gate.get("followups"):
+            # every follow-up gets an answer: the human's, else the recommended option
+            given = {x["id"] for x in answers}
+            for f in gate["followups"]:
+                if f["id"] not in given:
+                    answers.append({"id": f["id"], "answer": f["options"][f["recommended"]]["label"], "recommended": True})
+        ev = {"ev": "decision", "decision": decision, "note": note, "by": a.by}
+        if answers:
+            ev["answers"] = answers
+        append_event(root, a.id, ev)
+        if decision in ("approve", "edit") and gate.get("artifact") and (answers or note):
+            _settle(d / gate["artifact"], gate, answers, note, a.by)
     if decision == "edit":
         print(f"{a.id} decision: edit ({gate['artifact']} was changed by the human; re-read it before going on)")
     else:
@@ -639,12 +716,11 @@ def cmd_worktree(a):
 
 def _worktree_tree(wt):
     """Tree object of the worktree exactly as it is now (tracked + untracked, honoring .gitignore).
-    Built in a throwaway index, so the worktree's real staging area is untouched."""
-    real = pathlib.Path(git("rev-parse", "--git-path", "index", cwd=wt))
-    real = real if real.is_absolute() else pathlib.Path(wt) / real
+    Built in a throwaway index, so the worktree's real staging area is untouched. The index starts
+    empty, so git hashes every file's content: a copy of the real index would carry cached sizes and
+    timestamps, and a same-size edit could then pass as unchanged and drop out of the snapshot."""
     tmp = pathlib.Path(wt).parent / f".adlc-index-{os.getpid()}"
-    if real.exists():
-        shutil.copyfile(real, tmp)
+    tmp.unlink(missing_ok=True)
     try:
         env = {"GIT_INDEX_FILE": str(tmp)}
         git("add", "-A", cwd=wt, env=env)
@@ -683,6 +759,72 @@ def cmd_diff(a):
     if a.path:
         args += ["--", *a.path]
     print(git(*args, cwd=wt) or "(no changes)")
+
+
+WALK_DIFF_LINES = 150  # per file; the rest stays in changes.diff
+
+
+def _loop_sections(report):
+    """The last `## Loop` section of impl-report.md: its title, one entry per file, and the rest."""
+    loops = list(re.finditer(r"^## Loop[^\n]*$", report, re.M))
+    if not loops:
+        return "", {}, {}
+    sec = report[loops[-1].start():]
+    title = sec.split("\n", 1)[0][3:].strip()
+    files, other = {}, {}
+    for m in re.finditer(r"^### (.+?)\n(.*?)(?=^### |\Z)", sec, re.M | re.S):
+        head, body = m.group(1).strip(), m.group(2).strip()
+        path = re.match(r"^`([^`]+)`$", head)
+        (files if path else other)[path.group(1) if path else head.lower()] = body
+    return title, files, other
+
+
+def cmd_walkthrough(a):
+    """This loop's change walkthrough: each changed file's implementer entry (What / Why / Approach / Risk)
+    beside its diff, written to walkthrough.md for the dashboard. Prints a short digest for the chat,
+    so the session shows one line per file instead of the diffs."""
+    root = project_root(a.project)
+    d = task_dir(root, a.id)
+    st = derive(root, a.id)
+    wt = _require_worktree(st)
+    base = st.get("snapshot_tree")
+    if not base:
+        die("no snapshot recorded; run `snapshot` before the loop")
+    now_tree = _worktree_tree(wt)
+    full = git("diff", "--find-renames", st["base_sha"], now_tree, cwd=wt)
+    (d / "changes.diff").write_text(full + ("\n" if full else ""))
+    paths = [p for p in git("diff", "--find-renames", "--name-only", base, now_tree, cwd=wt).splitlines() if p]
+    # not through git(): it strips the output, and the stat's first line starts with alignment spaces
+    stat = subprocess.run(["git", "diff", "--find-renames", "--stat", base, now_tree], cwd=wt,
+                          capture_output=True, text=True).stdout.rstrip()
+    report = (d / "impl-report.md").read_text() if (d / "impl-report.md").exists() else ""
+    title, entries, other = _loop_sections(report)
+    label = title.split(":", 1)[1].strip() if ":" in title else ""
+    paths = [p for p in entries if p in paths] + [p for p in paths if p not in entries]  # the implementer's order
+    loop = st["impl_loops"]
+    out = [f"# Walkthrough: loop {loop}" + (f" ({label})" if label else ""), "",
+           "```", stat or "(no changes)", "```", ""]
+    digest = [f"Loop {loop}" + (f" ({label})" if label else "") + f": {len(paths)} file{'s' if len(paths) != 1 else ''} changed"]
+    for p in paths:
+        entry = entries.get(p, "")
+        diff = git("diff", "--find-renames", base, now_tree, "--", p, cwd=wt).splitlines()
+        shown = diff[:WALK_DIFF_LINES]
+        out += [f"## `{p}`", "", entry or "_No entry for this file in impl-report.md._", "", "```diff", *shown, "```"]
+        if len(diff) > len(shown):
+            out.append(f"_{len(diff) - len(shown)} more lines in changes.diff._")
+        out.append("")
+        what = re.search(r"\*\*What:\*\*\s*(.+)", entry)
+        digest.append(f"- {p}: " + (what.group(1).strip() if what else "no entry in impl-report.md (ask why)"))
+    for name, label in (("deviations from plan", "Deviations from plan"), ("tests", "Tests")):
+        if other.get(name):
+            out += [f"## {label}", "", other[name], ""]
+    (d / "walkthrough.md").write_text("\n".join(out))
+    dev = other.get("deviations from plan", "").strip()
+    digest.append("Deviations: " + ("none" if not dev or dev.lower().startswith("none") else dev.splitlines()[0]))
+    if other.get("tests"):
+        digest.append("Tests: " + other["tests"].strip().splitlines()[0])
+    digest.append(f"Walkthrough with every diff: {d / 'walkthrough.md'}")
+    print("\n".join(digest))
 
 
 def cmd_source_split(a):
@@ -954,6 +1096,8 @@ def main():
     s.add_argument("--gate", required=True, choices=["hard", "light", "escalation"])
     s.add_argument("--question")
     s.add_argument("--artifact", help="file in the task dir being approved (e.g. plan.md)")
+    s.add_argument("--followups", metavar="FILE",
+                   help="JSON file: the follow-up questions asked after Approve, so the dashboard asks them too")
     s.set_defaults(fn=cmd_await)
 
     s = sub.add_parser("decide", help="record the human's gate decision")
@@ -961,6 +1105,7 @@ def main():
     s.add_argument("decision", choices=DECISIONS)
     s.add_argument("--note")
     s.add_argument("--by", choices=["session", "dashboard"], default="session")
+    s.add_argument("--answers", help="JSON [{id, answer}]: the human's answers to the gate's follow-ups")
     s.add_argument("--expect-opened", help="refuse unless the open gate is the one opened at this time")
     s.set_defaults(fn=cmd_decide)
 
@@ -994,6 +1139,10 @@ def main():
     s = sub.add_parser("snapshot", help="record the worktree's current state (before an implement loop)")
     s.add_argument("id")
     s.set_defaults(fn=cmd_snapshot)
+
+    s = sub.add_parser("walkthrough", help="write this loop's walkthrough.md (entries beside diffs); print a digest")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_walkthrough)
 
     s = sub.add_parser("diff", help="show changes in the worktree; refreshes changes.diff in the task dir")
     s.add_argument("id")

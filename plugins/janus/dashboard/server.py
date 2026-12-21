@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = pathlib.Path(__file__).resolve().parent
 HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
-ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "test-report.md",
+ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "walkthrough.md", "test-report.md",
              "review.md", "pr.md", "closeout.md", "changes.diff", "analysis-explained.md", "plan-explained.md",
              "review-explained.md", "pr-explained.md"}
 TASK_ID = re.compile(r"^T-\d+$")
@@ -34,10 +34,10 @@ ADLC = HERE.parent / "scripts" / "adlc.py"
 TOKEN = secrets.token_urlsafe(24)  # new on every start; only pages this server served know it
 DASHBOARD_DECISIONS = {"approve", "revise", "abort", "explain"}
 # pipeline order and the label each artifact gets in the viewer
-DOC_ORDER = ["task.md", "analysis.md", "analysis-explained.md", "plan.md", "plan-explained.md", "impl-report.md", "changes.diff",
-             "test-report.md", "review.md", "review-explained.md", "pr.md", "pr-explained.md", "closeout.md"]
+DOC_ORDER = ["task.md", "analysis.md", "analysis-explained.md", "plan.md", "plan-explained.md", "impl-report.md", "walkthrough.md",
+             "changes.diff", "test-report.md", "review.md", "review-explained.md", "pr.md", "pr-explained.md", "closeout.md"]
 DOC_LABELS = {"task.md": "Task", "analysis.md": "Analysis", "analysis-explained.md": "Analysis, simply", "plan.md": "Plan", "plan-explained.md": "Plan, simply",
-              "impl-report.md": "Implementation", "changes.diff": "Changes", "test-report.md": "Tests",
+              "impl-report.md": "Implementation", "walkthrough.md": "Walkthrough", "changes.diff": "Changes", "test-report.md": "Tests",
               "review.md": "Review", "review-explained.md": "Review, simply", "pr.md": "Pull request",
               "pr-explained.md": "Pull request, simply",
               "closeout.md": "Close-out"}
@@ -262,6 +262,11 @@ class Handler(BaseHTTPRequestHandler):
                "--note", note, "--by", "dashboard"]
         if opened:
             cmd += ["--expect-opened", str(opened)]
+        answers = q.get("answers")
+        if decision == "approve" and answers:
+            if not isinstance(answers, list):
+                return reply(400, error="answers must be a list")
+            cmd += ["--answers", json.dumps(answers)]  # adlc.py checks them against the gate's follow-ups
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         except subprocess.TimeoutExpired:

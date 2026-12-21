@@ -26,7 +26,7 @@ Report only what you would defend to the author. Each finding names a location a
 
 Write `review.md` in the task dir:
 
-```markdown
+````markdown
 # Review: <title>
 Verdict: <ship | fix blockers | rework>
 
@@ -37,8 +37,22 @@ Verdict: <ship | fix blockers | rework>
 | ID | Sev | Where | Problem | Suggested fix |
 |----|-----|-------|---------|---------------|
 | F1 | major | `path:line` | <concrete failure> | <fix> |
+
+## The code behind blockers and majors
+### F1
+```diff
+<the lines of the change the finding points at, from the diff, with a few lines of context>
 ```
+````
 
 Done when every acceptance criterion has a verdict and every changed file has been read in full.
 
-Return a report of at most 8 lines: the verdict, counts by severity, and the top finding.
+When there are findings, also write `review-followups.json` in the task dir with one question, id `fix`, "Which findings should be fixed?": options "Blockers and majors" (recommended when there are any), "All", "None" (recommended when there are only minors and nits). The human names specific findings in their own words.
+
+```json
+[{"id": "<id>", "question": "<the question in one line>", "recommended": <index of the recommended option>, "multi": false,
+  "options": [{"label": "<1-5 words>", "description": "<what choosing it means, one line>"}]}]
+```
+2-4 options each, the recommended one included. The human answers these with Approve, in the terminal or the dashboard.
+
+Return a report of at most 10 lines; the orchestrator shows it at the gate without reading `review.md`: the verdict, counts by severity, and each blocker and major in one line (`F1 major path:line: problem`).

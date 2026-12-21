@@ -84,8 +84,22 @@ select, button { font: inherit; color: inherit; background: var(--surface-1); bo
 .needs .row { grid-template-columns: 28px minmax(180px, 2fr) minmax(200px, 3fr) 90px auto; }
 .decide-btn { background: var(--warning); color: var(--on-warning); border-color: transparent; font-weight: 600; padding: 5px 12px; }
 
+/* gate bar: the open gate and its answers, in the documents drawer and an expanded task */
+.gate-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 10px;
+  background: color-mix(in srgb, var(--warning) 12%, transparent); border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); }
+.gate-bar .gq { flex: 1; min-width: 220px; font-weight: 600; }
+.gate-bar .gq small { display: block; font-weight: 400; color: var(--text-secondary); }
+.gate-bar button { font-weight: 600; padding: 5px 12px; }
+.gate-bar .primary { background: var(--good); border-color: var(--good); color: #fff; }
+.gate-bar .chosen, .decide-in .acts .chosen { border-style: dashed; color: var(--text-secondary); font-weight: 500; }
+.gate-bar .chosen:disabled, .decide-in .acts .chosen:disabled { cursor: default; opacity: .8; }
+.gate-bar .danger { color: var(--critical); border-color: color-mix(in srgb, var(--critical) 50%, transparent); }
+#docs-gate:not(:empty) { padding: 10px 20px; border-bottom: 1px solid var(--border); }
+#docs-gate .gate-bar { border-radius: 8px; }
+.detail .gate-bar { margin-top: 14px; grid-column: 1 / -1; align-self: start; }
+
 /* decision dialog */
-dialog.decide { width: min(560px, 94vw); padding: 0; border: 1px solid var(--border); border-radius: 12px;
+dialog.decide { width: min(620px, 94vw); max-height: 92vh; overflow-y: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px;
   background: var(--surface-1); color: var(--text-primary); box-shadow: 0 20px 60px rgba(0,0,0,0.35); }
 dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
 .decide-in { padding: 20px 22px; display: grid; gap: 14px; }
@@ -94,7 +108,8 @@ dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
 .decide-in textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; color: inherit; background: var(--page);
   border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; box-sizing: border-box; }
 .decide-in .hint { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
-.decide-in .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.decide-in .acts { display: flex; flex-wrap: wrap; gap: 8px; position: sticky; bottom: 0; z-index: 1;
+  background: var(--surface-1); margin: 0 -22px -20px; padding: 12px 22px 16px; border-top: 1px solid var(--border); }
 .decide-in .acts button { padding: 7px 14px; font-weight: 600; }
 .decide-in .acts .primary { background: var(--good); border-color: var(--good); color: #fff; }
 .decide-in .acts .danger { color: var(--critical); border-color: color-mix(in srgb, var(--critical) 50%, transparent); }
@@ -103,6 +118,22 @@ dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
 .decide-in .result { font-size: 13px; padding: 8px 10px; border-radius: 8px; }
 .decide-in .result.ok { background: color-mix(in srgb, var(--good) 14%, transparent); }
 .decide-in .result.err { background: color-mix(in srgb, var(--critical) 14%, transparent); }
+.followups { display: grid; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--page); border: 1px solid var(--border); }
+.followups > .fh { font-size: 12px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .06em; }
+.followups fieldset { border: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.followups legend { font-weight: 600; margin-bottom: 4px; padding: 0; }
+.followups legend .fid { color: var(--brand); margin-right: 6px; }
+.followups label { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; padding: 5px 8px;
+  border-radius: 6px; cursor: pointer; }
+.followups label:hover { background: var(--hover); }
+.followups label:has(input:checked) { background: var(--surface-1); outline: 1px solid var(--border); }
+.followups input[type=radio], .followups input[type=checkbox] { margin: 3px 0 0; }
+.followups .od { display: block; font-size: 12px; color: var(--text-secondary); }
+.followups .rec { font-size: 11px; font-weight: 700; color: var(--good-text); margin-left: 6px; }
+.followups input.other-text { font: inherit; color: inherit; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 6px; padding: 4px 8px; width: 100%; box-sizing: border-box; }
+.followups.flash { animation: flash 1.2s ease-out; }
+@keyframes flash { from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 60%, transparent); } to { box-shadow: 0 0 0 0 transparent; } }
 .q { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* task rows */
@@ -181,7 +212,7 @@ dialog.drawer { margin: 0 0 0 auto; padding: 0; height: 100vh; max-height: 100vh
   border: none; border-left: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
   box-shadow: -12px 0 40px rgba(0,0,0,0.18); }
 dialog.drawer::backdrop { background: rgba(0,0,0,0.30); }
-.drawer-in { display: grid; grid-template-rows: auto 1fr; height: 100%; }
+.drawer-in { display: grid; grid-template-rows: auto auto 1fr; height: 100%; }
 .drawer-head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--border); }
 .drawer-head #docs-title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-body { display: grid; grid-template-columns: 250px 1fr; min-height: 0; }
@@ -284,8 +315,8 @@ pre .hunk { color: var(--text-secondary); display: block; }
   <div id="tip" role="tooltip"></div>
   <dialog id="docs" class="drawer" aria-label="Task documents"><div class="drawer-in">
     <div class="drawer-head"><span id="docs-title"></span>
-      <button id="docs-decide" class="decide-btn" hidden>Decide</button>
       <button onclick="document.getElementById('docs').close()">Close</button></div>
+    <div id="docs-gate"></div>
     <div class="drawer-body"><nav id="docs-nav" aria-label="Documents"></nav><article id="docs-main"></article></div>
   </div></dialog>
   <dialog id="decide" class="decide" aria-label="Answer a gate"><form method="dialog" class="decide-in" id="decide-form"></form></dialog>
@@ -396,12 +427,13 @@ function detail(t) {
   const review = m.review_findings != null ? `${m.review_fixed ?? 0} fixed of ${m.review_findings}` : "–";
   const decisions = (t.decisions || []).slice().reverse().map(d =>
     `<li><span class="when">${new Date(d.t).toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"})}</span>
-     <span><b>${esc(d.decision)}</b> · ${esc(d.stage)}${d.note ? ` · <span class="muted">${esc(d.note)}</span>` : ""}</span></li>`).join("")
+     <span><b>${esc(d.decision)}</b> · ${esc(d.stage)}${d.by === "dashboard" ? ` · <span class="muted">in the dashboard</span>` : ""}${d.note ? ` · <span class="muted">${esc(d.note)}</span>` : ""}${(d.answers || []).length
+       ? ` · <span class="muted">${esc(d.answers.map(a => a.id + ": " + [].concat(a.answer).join(", ")).join("; "))}</span>` : ""}</span></li>`).join("")
      || `<li class="muted">No gate decisions yet</li>`;
   const arts = (t.docs || []).map(d =>
     `<button data-art="${esc(d.name)}" data-k="${esc(key(t))}"><span class="doc-l">${esc(d.label)}</span>
       ${d.summary ? `<span class="doc-s">${chip(d.summary, d.tone)}</span>` : ""}</button>`).join("") || `<span class="muted">none yet</span>`;
-  return `<div class="detail">
+  return `<div class="detail">${gateBar(t)}
     <div>
       <h3>Time per stage</h3>
       ${stageTimeChart(st, key(t), `Time per stage for ${t.id}`)}
@@ -531,6 +563,8 @@ document.addEventListener("click", async (e) => {
   if (ab) { const t = findTask(ab.dataset.k); if (t) openArtifact(t.project_path, t.id, ab.dataset.art); return; }
   const db = e.target.closest("[data-decide]");
   if (db) { const t = findTask(db.dataset.decide); if (t) openDecide(t); return; }
+  const gb = e.target.closest("[data-gate-act]");
+  if (gb) { const t = findTask(gb.dataset.k); if (t) openDecide(t, gb.dataset.gateAct); return; }
   if (e.target.closest(".detail")) return;
   const row = e.target.closest("[data-open]");
   if (row) { const k = row.dataset.open; open.has(k) ? open.delete(k) : open.add(k); render(); }
@@ -829,36 +863,126 @@ const NOTE_HINT = {
 };
 let deciding = null;  // the task the dialog is answering
 
-function syncDrawerDecide() {
-  const t = viewer.t, b = $("#docs-decide");
-  b.hidden = !(t && t.status === "awaiting-human" && t.gate);
+// The open gate with its answers as buttons. Each opens the decision dialog on that answer: Approve
+// lands on the follow-up questions, Revise on the feedback box, Abort armed for its confirming click.
+// Explain simpler is chosen once per gate. Then its button reports progress instead: requested while the
+// session writes the explanation, and a link to it once the explanation is newer than the request.
+function explainState(t) {
+  const g = t.gate;
+  if (!g || !g.explained_at) return null;
+  const name = `${g.stage}-explained.md`, doc = (t.docs || []).find(d => d.name === name);
+  return { name, ready: !!doc && doc.mtime * 1000 >= Date.parse(g.explained_at) };
 }
-$("#docs-decide").addEventListener("click", () => viewer.t && openDecide(viewer.t));
+function actionButton(t, d, label, cls, attr) {
+  const ex = d === "explain" && explainState(t);
+  if (!ex) return `<button type="button" class="${cls}" ${attr}>${label}</button>`;
+  if (!ex.ready) return `<button type="button" class="chosen" disabled title="Explain simpler was chosen at this gate">Explanation requested…</button>`;
+  return `<button type="button" class="chosen" ${attr.includes("data-act") ? `data-read="${esc(ex.name)}"` : `data-art="${esc(ex.name)}" data-k="${esc(key(t))}"`}
+    title="Explain simpler was chosen at this gate">✓ Read the simpler explanation</button>`;
+}
 
-function openDecide(t) {
-  // the same open gate again (back from reading its document): keep what was typed
-  if (deciding && key(deciding) === key(t) && deciding.gate.opened === t.gate.opened && $("#decide-note")) {
-    if (!$("#decide").open) $("#decide").showModal();
-    return;
-  }
-  deciding = t;
-  const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard";
-  const stage = NAMES[STAGES.indexOf(g.stage)] || g.stage;
-  $("#decide-form").innerHTML = `
-    <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(stage)} (${esc(g.kind)} gate) · ${esc(t.title)}</div>
-    <div class="ques">${esc(g.question || "Decide this gate")}</div>
-    ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
-    <div><textarea id="decide-note" placeholder="Note"></textarea><div class="hint">${esc(NOTE_HINT[kind])}</div></div>
-    <div class="acts">${GATE_ACTIONS[kind].map(([d, label, cls]) =>
-      `<button type="button" class="${cls}" data-act="${d}">${label}</button>`).join("")}
-      <span class="spacer"></span><button type="submit" value="cancel">Cancel</button></div>
-    <div class="result" id="decide-result" hidden></div>`;
-  if (!$("#decide").open) $("#decide").showModal();
+function gateBar(t) {
+  if (!(t && t.status === "awaiting-human" && t.gate)) return "";
+  const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard", n = (g.followups || []).length;
+  return `<div class="gate-bar"><div class="gq">${esc(g.question || "Waiting on you")}
+      <small>${esc(t.id)} · ${esc(NAMES[STAGES.indexOf(g.stage)] || g.stage)} (${esc(g.kind)} gate)${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
+    ${GATE_ACTIONS[kind].map(([d, label, cls]) =>
+      actionButton(t, d, label, cls, `data-gate-act="${d}" data-k="${esc(key(t))}"`)).join("")}</div>`;
 }
+let drawerGateSig = "";
+function syncDrawerDecide() {
+  const ex = viewer.t && explainState(viewer.t);
+  const t = viewer.t, sig = t && t.status === "awaiting-human" && t.gate
+    ? key(t) + t.gate.opened + (ex ? (ex.ready ? "|ready" : "|asked") : "") : "";
+  if (sig !== drawerGateSig) { drawerGateSig = sig; $("#docs-gate").innerHTML = gateBar(t); }
+}
+
+function followupsHtml(g) {
+  const fus = g.followups || [];
+  if (!fus.length) return "";
+  return `<div class="followups" id="decide-fus"><div class="fh">Answer with Approve</div>${fus.map((f, i) => {
+    const type = f.multi ? "checkbox" : "radio", name = `fu-${i}`;
+    return `<fieldset data-fu="${esc(f.id)}" data-multi="${f.multi ? 1 : 0}">
+      <legend><span class="fid">${esc(f.id)}</span>${esc(f.question)}</legend>
+      ${f.options.map((o, j) => `<label><input type="${type}" name="${name}" value="${esc(o.label)}" ${j === f.recommended ? "checked" : ""}>
+        <span>${esc(o.label)}${j === f.recommended ? `<span class="rec">Recommended</span>` : ""}${o.description ? `<span class="od">${esc(o.description)}</span>` : ""}</span></label>`).join("")}
+      <label><input type="${type}" name="${name}" value="" data-other>
+        <span>Other<input type="text" class="other-text" placeholder="Your answer" aria-label="${esc(f.id)}: your own answer"></span></label>
+    </fieldset>`; }).join("")}</div>`;
+}
+
+// Answers for Approve: [{id, answer}], the answer a label, a list of labels (multi), or the human's own
+// words (other: true). Returns an error string when an "Other" was picked with nothing typed.
+function collectAnswers() {
+  const out = [];
+  for (const fs of document.querySelectorAll("#decide-fus fieldset")) {
+    const picked = [...fs.querySelectorAll("input:checked")];
+    const other = picked.find(x => x.hasAttribute("data-other"));
+    const typed = fs.querySelector(".other-text").value.trim();
+    if (other && !typed) return { error: `${fs.dataset.fu}: type your answer, or pick an option.` };
+    const labels = picked.filter(x => !x.hasAttribute("data-other")).map(x => x.value);
+    if (fs.dataset.multi === "1") {
+      const answer = other ? [...labels, typed] : labels;
+      out.push({ id: fs.dataset.fu, answer, ...(other ? { other: true } : {}) });
+    } else if (other) out.push({ id: fs.dataset.fu, answer: typed, other: true });
+    else if (labels.length) out.push({ id: fs.dataset.fu, answer: labels[0] });
+  }
+  return { answers: out };
+}
+
+// focus: the answer the human started from (a gate-bar button); none from the Needs you list
+function openDecide(t, focus) {
+  const same = deciding && key(deciding) === key(t) && deciding.gate.opened === t.gate.opened && $("#decide-note");
+  if (!same) {
+    deciding = t;
+    const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard";
+    const stage = NAMES[STAGES.indexOf(g.stage)] || g.stage;
+    $("#decide-form").innerHTML = `
+      <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(stage)} (${esc(g.kind)} gate) · ${esc(t.title)}</div>
+      <div class="ques">${esc(g.question || "Decide this gate")}</div>
+      ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
+      ${followupsHtml(g)}
+      <div><textarea id="decide-note" placeholder="Note"></textarea><div class="hint">${esc((g.followups || []).length
+        ? "For Revise: what should change (required). For Approve: anything the agents should know besides the answers above."
+        : NOTE_HINT[kind])}</div></div>
+      <div class="result" id="decide-result" hidden></div>
+      <div class="acts">${GATE_ACTIONS[kind].map(([d, label, cls]) =>
+        actionButton(t, d, label, cls, `data-act="${d}"`)).join("")}
+        <span class="spacer"></span><button type="submit" value="cancel">Cancel</button></div>`;
+  }
+  if (!$("#decide").open) $("#decide").showModal();
+  focusDecide(focus || (same ? null : "approve"));
+}
+
+function focusDecide(focus) {
+  const ab = $("#decide [data-act=abort]");
+  if (ab && focus && focus !== "abort" && ab.classList.contains("armed")) {  // reopened on another answer: disarm
+    ab.classList.remove("armed"); ab.textContent = "Abort";
+  }
+  if (!focus) return;
+  const fus = $("#decide-fus");
+  if (focus === "approve" && fus) {  // the follow-ups come first: bring them into view and onto the cursor
+    fus.scrollIntoView({ block: "nearest" });
+    fus.classList.remove("flash"); void fus.offsetWidth; fus.classList.add("flash");
+    (fus.querySelector("fieldset input:checked") || fus.querySelector("input")).focus();
+  } else if (focus === "revise") $("#decide-note").focus();
+  else if (focus === "abort") {
+    const b = $("#decide [data-act=abort]");
+    if (b && !b.classList.contains("armed")) { b.classList.add("armed"); b.textContent = `Abort ${deciding.id}: click again`; }
+    b?.focus();
+  } else $(`#decide [data-act=${focus}]`)?.focus();
+}
+
+// an "Other" text box: typing in it picks its option
+$("#decide-form").addEventListener("input", (e) => {
+  if (!e.target.classList.contains("other-text")) return;
+  const box = e.target.closest("label").querySelector("input[data-other]");
+  if (e.target.value.trim() && !box.checked) box.checked = true;
+});
 
 $("#decide-form").addEventListener("click", async (e) => {
   const read = e.target.closest("[data-read]");
-  if (read) {  // step aside to the drawer; its Decide button brings this dialog back as it was
+  if (read) {  // step aside to the drawer; its gate bar brings this dialog back as it was
     $("#decide").close();
     openArtifact(deciding.project_path, deciding.id, read.dataset.read);
     return;
@@ -866,16 +990,23 @@ $("#decide-form").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-act]");
   if (!b || !deciding) return;
   const decision = b.dataset.act, note = $("#decide-note").value.trim(), out = $("#decide-result");
-  const show = (ok, msg) => { out.hidden = false; out.className = "result " + (ok ? "ok" : "err"); out.textContent = msg; };
+  const show = (ok, msg) => { out.hidden = false; out.className = "result " + (ok ? "ok" : "err"); out.textContent = msg;
+    out.scrollIntoView({ block: "nearest" }); };
   if (decision === "revise" && !note) { show(false, "Say what should change: Revise needs feedback."); $("#decide-note").focus(); return; }
   if (decision === "abort" && !b.classList.contains("armed")) {  // a second click confirms
     b.classList.add("armed"); b.textContent = `Abort ${deciding.id}: click again`; return;
+  }
+  let answers;
+  if (decision === "approve") {
+    const r = collectAnswers();
+    if (r.error) { show(false, r.error); return; }
+    answers = r.answers;
   }
   b.closest(".acts").querySelectorAll("button").forEach(x => x.disabled = true);
   try {
     const r = await fetch("/api/decide", { method: "POST",
       headers: { "Content-Type": "application/json", "X-Janus-Token": TOKEN },
-      body: JSON.stringify({ project: deciding.project_path, id: deciding.id, decision, note, opened: deciding.gate.opened }) });
+      body: JSON.stringify({ project: deciding.project_path, id: deciding.id, decision, note, answers, opened: deciding.gate.opened }) });
     const body = await r.json().catch(() => ({}));
     if (r.status === 403) throw new Error("The dashboard server restarted since this page loaded. Reload the page, then answer again.");
     if (!r.ok) throw new Error(body.error || `failed (${r.status})`);

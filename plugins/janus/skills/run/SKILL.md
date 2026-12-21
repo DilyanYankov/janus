@@ -11,7 +11,23 @@ You are the **orchestrator** of one or more tasks' life cycles. Stage work happe
 
 `ADLC` below means `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/adlc.py`, run from the project root. It is the only writer of task state; every stage entry, gate and test result goes through it, because the dashboard's metrics are computed from its event log. Run `ADLC --help` for flags.
 
-Artifacts live in the task dir (`ADLC path <id>`): `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`. Link each one to the human as a clickable path when you present it.
+Artifacts live in the task dir (`ADLC path <id>`): `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `walkthrough.md`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`. Link each one to the human as a clickable path when you present it.
+
+## You are a dispatcher
+
+Your own turns are bookkeeping, so that answering one task's gate never holds up another task: `ADLC` calls, starting agents, relaying their reports, and asking the human. Everything that reads or writes artifacts or code is an agent's job:
+
+| Work | Who |
+|---|---|
+| analysis, plan, code, tests, review | `janus:analyst`, `janus:planner`, `janus:implementer`, `janus:tester`, `janus:reviewer` |
+| Explain simpler | `janus:explainer` |
+| the PR draft and commit message, the close-out | `janus:writer` |
+| the change walkthrough | `ADLC walkthrough` |
+| writing gate answers into the artifact | `ADLC decide` |
+
+- Start every agent in the background, and start several in one message when several tasks are ready.
+- Do not read an artifact, a diff or code into the conversation to present it. Each agent's report is written to be shown at its gate, and the dashboard shows the full documents. Read a file only when a report leaves something out that you need to decide what happens next.
+- Keep what you write per task to a few lines, each starting with the task id.
 
 ## Gate protocol
 
@@ -24,26 +40,26 @@ Every stage ends at a gate whose kind comes from `ADLC config` → `gates.<stage
 
 To run a hard or light gate:
 
-1. `ADLC await <id> --gate <hard|light|escalation> --question "<one line>" --artifact <file>`. This starts the human-wait clock and fingerprints the artifact.
-2. Present the artifact: its path plus a digest of at most 10 lines with the decisions the human is approving. Say they may edit the file before approving.
+1. `ADLC await <id> --gate <hard|light|escalation> --question "<one line>" --artifact <file>`. This starts the human-wait clock and fingerprints the artifact. When the stage's agent wrote `<stage>-followups.json` in the task dir (the analysis's open questions, the plan's decisions, which review findings to fix), add `--followups <task dir>/<stage>-followups.json`, so the dashboard asks them with its Approve.
+2. Present the gate: the artifact's path, the agent's report as it returned it, and that the human may edit the file before approving.
 3. With `gate_answers` set to `dashboard` (`ADLC config`), do not ask: follow **Answers from the dashboard** below. Otherwise ask the **gate question alone**: one AskUserQuestion call holding only that one question. Its header is the task id and stage, at most 12 characters (`T-003 review`, `T-003 close`). When other gates are queued (see **Several tasks in one session**), end the question with them: "Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)".
-   - **Hard gates** (Analysis, Plan, Review, PR) always offer exactly these four options, in this order: **Approve**, **Explain simpler**, **Revise** (the human's feedback goes in the note), **Abort**. Never rename, merge, drop or replace one of them, even when the artifact holds a choice (a proposed split, findings to fix, decisions D1…). That choice is a follow-up in step 4, or the human states it through Revise.
+   - **Hard gates** (Analysis, Plan, Review, PR) always offer exactly these four options, in this order: **Approve**, **Explain simpler**, **Revise** (the human's feedback goes in the note), **Abort**. Explain simpler is chosen at most once per gate: after the explanation, the gate is asked again with **Approve**, **Revise**, **Abort** (`ADLC show <id>` → `gate.explained_at` says it was chosen). A gate reopened after Revise offers it again. Otherwise never rename, merge, drop or replace an option, even when the artifact holds a choice (a proposed split, findings to fix, decisions D1…). That choice is a follow-up in step 4, or the human states it through Revise.
    - The question is a yes/no about the artifact: "Approve the T-012 analysis?", "Approve the T-012 review?". It never asks the follow-up ("Which findings should be fixed?", "Fix or proceed to PR?").
    - **Light gates** offer **Continue** and **Abort**.
-4. Only after **Approve**, ask the **follow-ups**, the questions whose answers matter only once the artifact is accepted: the plan's decisions (D1…), the analysis's open questions, and which review findings to fix. Ask them in a second AskUserQuestion call, one question per follow-up, each with the artifact's recommended option first. Explain simpler, Revise and Abort skip this step.
-5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback, or the follow-up answers>"`. If the human changed the artifact, `decide` records the approval as `edit` and says so: re-read the artifact before using it. If `decide` refuses because the gate was already answered, the human answered it in the dashboard: run `ADLC wait <id> --timeout 0` and follow that answer instead. After recording, write the follow-up answers into the artifact where its open choice was (e.g. "D2: 10 (chosen at plan gate)") so later stages read the settled version.
-6. On **revise**: re-run the stage's subagent with the feedback and the current artifact, then return to step 1. On **explain**: give the plain-language explanation (see below and [explain-simpler.md](explain-simpler.md)) and return to step 3, which again asks the gate question alone; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop.
+4. Only after **Approve**, ask the **follow-ups**, the questions whose answers matter only once the artifact is accepted. Ask them from `<stage>-followups.json` in a second AskUserQuestion call: one question per entry, its options in order with the recommended one first and marked "(Recommended)". Explain simpler, Revise and Abort skip this step.
+5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback>" --answers '<[{"id": "D1", "answer": "<label>"}]>'`. For a typed "Other" answer, give the human's words with `"other": true`. `decide` gives every follow-up left unanswered its recommended option, and appends the outcome to the artifact as `## Settled at the <stage> gate`, so later stages read the settled version; do not edit the artifact yourself. If the human changed the artifact, `decide` records the approval as `edit` and says so: tell the next agent to read the artifact afresh. If `decide` refuses because the gate was already answered, the human answered it in the dashboard: run `ADLC wait <id> --timeout 0` and follow that answer instead.
+6. On **revise**: re-run the stage's agent with the feedback and the current artifact, then return to step 1. On **explain**: follow **Explain simpler** below, then return to step 3, which again asks the gate question alone, now without Explain simpler; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop.
 
 A stage is complete only when its gate decision is recorded. Only then enter the next stage.
 
 ## Answers from the dashboard
 
-The dashboard's **Decide** button answers any open gate: Approve (Continue at light and escalation gates), Explain simpler, Revise with feedback, or Abort. It records the answer with `decide --by dashboard`. `ADLC wait <ids>` returns the dashboard answers this session has not picked up yet, as JSON (`id`, `stage`, `decision`, `note`), and marks them picked up. With `--timeout 0` it only checks; without it, it waits until one arrives.
+The dashboard's **Decide** button answers any open gate: Approve (Continue at light and escalation gates), Explain simpler, Revise with feedback, or Abort. It records the answer with `decide --by dashboard`. `ADLC wait <ids>` returns the dashboard answers this session has not picked up yet, as JSON (`id`, `stage`, `decision`, `note`, `answers`), and marks them picked up. With `--timeout 0` it only checks; without it, it waits until one arrives.
 
 **Picking an answer up.** Act on it as if the human had chosen it at step 3:
-- **approve**: the note holds the human's answers to the follow-ups, in their words. Every follow-up the note leaves out takes the artifact's recommended option. Write the outcome into the artifact (e.g. "D2: 10 (recommended, approved in the dashboard)"), list in the chat which follow-ups took the recommended option, and go on from step 6.
+- **approve**: `answers` holds one entry per follow-up: an option's label, a list of labels for a `multi` question, the human's own words when `other` is true (e.g. finding ids to fix), or the recommended option when `recommended` is true (the human left it). `decide` already wrote them into the artifact. Name in the chat the follow-ups that took the recommended option, pass the note to the next agent, and go on from step 6.
 - **revise**, **abort**: as at step 6, with the note as the feedback.
-- **explain**: write the explanation (step 6), then `ADLC open-doc <id> <artifact>-explained.md` so it opens in the dashboard. The gate stays open.
+- **explain**: follow **Explain simpler** below. The gate stays open.
 
 **`gate_answers: terminal`** (the default). Before asking each gate, run `ADLC wait <ids> --timeout 0` and pick up what it returns first: a gate answered in the dashboard is not asked again.
 
@@ -56,7 +72,16 @@ An answer typed in the chat is recorded with `ADLC decide` as usual; for an appr
 
 ## Subagent hand-off
 
-Spawn the stage's subagent in the background, so other tasks can move while it works. Spawn (`janus:analyst`, `janus:planner`, `janus:implementer`, `janus:tester`, `janus:reviewer`) with a prompt holding: the absolute task dir, the absolute worktree path and `base_sha` (from Plan onward), the project root, the test command if known, and any human feedback or loop input. Subagents write their artifact and return a short report. A report starting with `ESCALATE:` opens an escalation gate (below).
+Spawn each agent in the background (see **You are a dispatcher**) with a prompt holding: the absolute task dir, the absolute worktree path and `base_sha` (from Plan onward), the project root, the test command if known, the `ADLC` command with its absolute path (for `janus:writer`), and any human feedback, gate note or loop input. Agents write their artifact and return a short report meant for the gate. A report starting with `ESCALATE:` opens an escalation gate (below).
+
+## Explain simpler
+
+Spawn `janus:explainer` in the background with the task dir, the gate's artifact, and from Plan onward the worktree and `base_sha`. If the human asked in the chat for an existing explanation to be plainer still, say so in the prompt. When it returns:
+1. `ADLC open-doc <id> <artifact>-explained.md` opens the drawn version in the dashboard. If the dashboard is not running, carry on.
+2. In the chat, show the text diagram and the gist the explainer returned, and link `<artifact>-explained.md`.
+3. Ask the gate again (step 3), without Explain simpler. With `gate_answers: dashboard`, wait for the dashboard instead.
+
+Other tasks keep moving while the explainer works.
 
 ## Start
 
@@ -86,25 +111,20 @@ Present one task at a time: before each gate, show that task's id and title with
 ## Stages
 
 ### 1. Intake: gate `light`
-After import, present `task.md` (title, body digest, source). Gate: is this the task, and was it captured correctly? How each source behaves, including what it writes back, is in [intake-sources.md](intake-sources.md).
+After import, present `task.md` (title, a digest of its body in a few lines, source). Gate: is this the task, and was it captured correctly? How each source behaves, including what it writes back, is in [intake-sources.md](intake-sources.md).
 
 ### 2. Analysis: gate `hard`
-`ADLC stage <id> analysis`, then spawn `janus:analyst`. Present type, size, acceptance criteria, open questions and any proposed split. **Explain simpler** retells the analysis in plain language, without changing it. Follow [explain-simpler.md](explain-simpler.md). Then `ADLC set <id> type <type>`.
+`ADLC stage <id> analysis`, then spawn `janus:analyst`. Its report gives the type, size, acceptance criteria, open questions and any proposed split. Then `ADLC set <id> type <type>`.
 A proposed split does not change the gate's options: approving the analysis approves the split, and the human who wants it as one task says so through Revise.
-If the human approves a **split**: for each subtask, write its spec to a temp file and run `ADLC create --title "<t>" --body-file <f> --parent <id> --type <type> --start-stage plan`. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
+If the human approves a **split**: the analyst wrote each subtask's spec to `split-S<n>.md` in the task dir, its title on the first line (`# <title>`). For each, run `ADLC create --title "<title>" --body-file <task dir>/split-S<n>.md --parent <id> --type <type> --start-stage plan`. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
 
 ### 3. Plan: gate `hard`
-`ADLC stage <id> plan`, then `ADLC worktree <id>` (creates the branch and isolated worktree; every later stage works there). Spawn `janus:planner`. Present the approach, the ordered changes and **the test cases**: approving the plan approves the tests that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
-
-**Explain simpler** retells the plan for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md).
+`ADLC stage <id> plan`, then `ADLC worktree <id>` (creates the branch and isolated worktree; every later stage works there). Spawn `janus:planner`. Its report gives the approach, the number of changes and test cases, the test command and the decisions. Say that approving the plan approves **the test cases** that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
 
 ### 4. Implement: gate `summary`
 `ADLC stage <id> implement`, then `ADLC snapshot <id>`, then spawn `janus:implementer` with the plan (plus the latest `test-report.md` or review findings when looping).
 
-Then show the human this loop's **change walkthrough**: the changes themselves, each with its reasons.
-1. `ADLC diff <id> --since-snapshot --stat` for the overview. (`diff` also refreshes `changes.diff` in the task dir, the full change since the base.)
-2. For each changed file, in the order the plan lists them: the implementer's **What / Why / Approach / Risk** entry for it, then that file's diff (`ADLC diff <id> --since-snapshot <path>`) in a ```diff block. When a file's diff exceeds about 80 lines, show the hunks the Why refers to and link `changes.diff` for the rest.
-3. The deviations from plan and the test result.
+Then `ADLC walkthrough <id>`. It writes this loop's **change walkthrough** to `walkthrough.md` (each changed file's What / Why / Approach / Risk entry beside its diff, then the deviations and the test result), refreshes `changes.diff`, and prints a digest: one line per file, the deviations and the tests. Show the digest as printed and link `walkthrough.md`; the dashboard shows it as **Walkthrough**. A file the digest flags as having no entry in `impl-report.md` is a question for the implementer on the next loop.
 
 This gate informs; it does not wait. Go straight to Test.
 
@@ -115,14 +135,14 @@ This gate informs; it does not wait. Go straight to Test.
 - **fail at the limit**: escalation gate. Show the failure diagnosis and offer: allow more loops, back to Plan (revise), or abort.
 
 ### 6. Review: gate `hard`
-`ADLC stage <id> review`, then spawn `janus:reviewer`, which sees the spec and the diff but not the implementer's report. Present the findings table, and under it, for each blocker and major finding, the lines it points at (from `changes.diff`) so the human judges it against the code. **Explain simpler** retells the review for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md). This gate runs the same way in every review round, also when the round is clean: its question is "Approve the <id> review?" with the four hard-gate options, never "Which findings should be fixed?" or "Fix or proceed to PR?". On approve, the follow-up asks which to fix: blockers and majors (recommended), all, none, or a list of IDs typed by the human. Record `ADLC set <id> metrics.review_findings <n>` and `metrics.review_fixed <n>`.
+`ADLC stage <id> review`, then spawn `janus:reviewer`, which sees the spec and the diff but not the implementer's report. Its report gives the verdict, the counts by severity and each blocker and major; `review.md` holds the code each one points at, for the human to judge in the dashboard. This gate runs the same way in every review round, also when the round is clean: its question is "Approve the <id> review?" with the four hard-gate options, never "Which findings should be fixed?" or "Fix or proceed to PR?". On approve, the follow-up (`fix` in `review-followups.json`) asks which to fix: blockers and majors, all, none, or finding ids typed by the human. Record `ADLC set <id> metrics.review_findings <n>` and `metrics.review_fixed <n>`.
 If any are to be fixed, return to Implement → Test with those finding IDs. Then re-review while review rounds (`stages.review.visits`) are below `max_review_rounds`; after that, proceed with what remains, noted in the PR.
 
 ### 7. PR: gate `hard`
-`ADLC stage <id> pr`. Read [pr.md](pr.md) and follow it: draft `pr.md`, gate it, then commit, push and open the PR.
+`ADLC stage <id> pr`. Read [pr.md](pr.md) and follow it: `janus:writer` drafts `pr.md`, you gate it, then commit, push and open the PR.
 
 ### 8. Close-out: gate `light`
-`ADLC stage <id> closeout`. Write `closeout.md`: a summary in one paragraph, a metrics table from `ADLC show <id>` (work and wait time per stage, implementation loops, test failures, revisions, review findings fixed/total, PR link), and **lessons**: what caused each loop or revision, and what would have prevented it. Gate it: for a GitHub task, the gate also approves posting the summary and metrics as an issue comment. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
+`ADLC stage <id> closeout`, then spawn `janus:writer` with job `closeout`. It writes `closeout.md`: a summary paragraph, the metrics, and **lessons** (what caused each loop or revision, and what would have prevented it). Gate it with the writer's report: for a GitHub task, the gate also approves posting the summary and metrics as an issue comment. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
 
 ## Pause
 
