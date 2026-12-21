@@ -16,7 +16,6 @@ Global:
 """
 import argparse
 import datetime as dt
-import fcntl
 import hashlib
 import json
 import os
@@ -25,6 +24,13 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+    import msvcrt
 
 STAGES = ["intake", "analysis", "plan", "implement", "test", "review", "pr", "closeout"]
 DECISIONS = ["approve", "edit", "revise", "abort", "explain"]  # explain: re-explained, gate stays open
@@ -70,14 +76,14 @@ def die(msg, code=1):
 
 def git(*args, cwd=None, check=True, env=None):
     r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
-                       env={**os.environ, **env} if env else None)
+                       env={**os.environ, **env} if env else None, encoding="utf-8", errors="replace")
     if check and r.returncode != 0:
         die(f"git {' '.join(args)} failed: {r.stderr.strip()}")
     return r.stdout.strip()
 
 
 def gh(*args, cwd=None):
-    r = subprocess.run(["gh", *args], cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(["gh", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
         die(f"gh {' '.join(args[:3])} failed: {r.stderr.strip()}")
     return r.stdout.strip()
@@ -110,7 +116,7 @@ def load_config(root):
     f = adlc_dir(root) / "config.json"
     if not f.exists():
         die(f"no .adlc/config.json in {root}; run `adlc.py init` first")
-    cfg = json.loads(f.read_text())
+    cfg = json.loads(f.read_text(encoding="utf-8"))
     merged = json.loads(json.dumps(DEFAULT_CONFIG))
     for k, v in cfg.items():
         if isinstance(v, dict) and isinstance(merged.get(k), dict):
@@ -141,7 +147,7 @@ def next_id(root):
 def append_event(root, tid, ev):
     ev = {"t": now(), **ev}
     d = adlc_dir(root) / "tasks" / tid
-    with open(d / "events.jsonl", "a") as f:
+    with open(d / "events.jsonl", "a", encoding="utf-8") as f:
         f.write(json.dumps(ev) + "\n")
     rebuild(root, tid)
     return ev
@@ -151,7 +157,7 @@ def read_events(d):
     f = d / "events.jsonl"
     if not f.exists():
         return []
-    return [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
+    return [json.loads(line) for line in f.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 # ---------- derivation ----------
@@ -287,8 +293,15 @@ def rebuild(root, tid):
     st = derive(root, tid)
     d = adlc_dir(root) / "tasks" / tid
     tmp = d / "state.json.tmp"
-    tmp.write_text(json.dumps(st, indent=2))
-    tmp.replace(d / "state.json")
+    tmp.write_text(json.dumps(st, indent=2), encoding="utf-8")
+    for attempt in range(50):
+        try:
+            tmp.replace(d / "state.json")
+            break
+        except PermissionError:  # Windows: the dashboard has state.json open for a moment
+            if attempt == 49:
+                raise
+            time.sleep(0.05)
     return st
 
 
@@ -303,7 +316,7 @@ def all_states(root):
 
 def load_registry():
     f = HOME / "registry.json"
-    return json.loads(f.read_text()) if f.exists() else {"projects": []}
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"projects": []}
 
 
 def register(root):
@@ -311,7 +324,7 @@ def register(root):
     reg = load_registry()
     if str(root) not in [p["path"] for p in reg["projects"]]:
         reg["projects"].append({"path": str(root), "name": root.name, "added_at": now()})
-        (HOME / "registry.json").write_text(json.dumps(reg, indent=2))
+        (HOME / "registry.json").write_text(json.dumps(reg, indent=2), encoding="utf-8")
 
 
 # ---------- commands ----------
@@ -324,7 +337,7 @@ def cmd_init(a):
     existed = cfgf.exists()
     cfg = json.loads(json.dumps(DEFAULT_CONFIG))
     if existed:
-        for k, v in json.loads(cfgf.read_text()).items():
+        for k, v in json.loads(cfgf.read_text(encoding="utf-8")).items():
             if isinstance(v, dict) and isinstance(cfg.get(k), dict):
                 cfg[k].update(v)
             else:
@@ -343,7 +356,7 @@ def cmd_init(a):
         cfg["task_source"]["type"] = a.source
     if a.repo:
         cfg["task_source"]["repo"] = a.repo
-    cfgf.write_text(json.dumps(cfg, indent=2) + "\n")
+    cfgf.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
     src = root / cfg["task_source"]["path"]
     if cfg["task_source"]["type"] == "local":
         src.mkdir(parents=True, exist_ok=True)
@@ -352,9 +365,9 @@ def cmd_init(a):
     if gitdir:
         excl = (root / gitdir / "info" / "exclude").resolve()
         excl.parent.mkdir(parents=True, exist_ok=True)
-        text = excl.read_text() if excl.exists() else ""
+        text = excl.read_text(encoding="utf-8") if excl.exists() else ""
         if ".adlc/" not in text.split():
-            excl.write_text(text.rstrip("\n") + ("\n" if text else "") + ".adlc/\n")
+            excl.write_text(text.rstrip("\n") + ("\n" if text else "") + ".adlc/\n", encoding="utf-8")
     register(root)
     print(json.dumps({"project": str(root), "config": str(cfgf), "source": cfg["task_source"],
                       "registry": str(HOME / "registry.json")}, indent=2))
@@ -402,7 +415,7 @@ def cmd_intake_list(a):
     out = []
     for f in sorted(src.glob("*")):
         if f.is_file() and f.suffix in (".md", ".txt") and str(f.relative_to(root)) not in done:
-            text = f.read_text()
+            text = f.read_text(encoding="utf-8")
             title = _title_of(text, f.stem)
             body = "\n".join(text.strip().splitlines()[1:])  # everything after the title line
             rel = str(f.relative_to(root))
@@ -419,7 +432,7 @@ def _create(root, title, body, source, parent=None, ttype=None, inherited=()):
         front.append(f"source_ref: {source['ref']}")
     if parent:
         front.append(f"parent: {parent}")
-    (d / "task.md").write_text("---\n" + "\n".join(front) + "\n---\n\n" + body.strip() + "\n")
+    (d / "task.md").write_text("---\n" + "\n".join(front) + "\n---\n\n" + body.strip() + "\n", encoding="utf-8")
     append_event(root, tid, {"ev": "created", "title": title, "source": source, "parent": parent,
                              "type": ttype, "inherited": list(inherited)})
     if parent:
@@ -454,7 +467,7 @@ def cmd_intake_import(a):
     rel = str(f.relative_to(root))
     if rel in _imported_refs(root):
         die(f"{rel} is already imported")
-    text = f.read_text()
+    text = f.read_text(encoding="utf-8")
     tid, d = _create(root, _title_of(text, f.stem), text, {"type": "local", "ref": rel})
     append_event(root, tid, {"ev": "stage", "stage": "intake"})
     print(json.dumps({"id": tid, "dir": str(d)}))
@@ -462,7 +475,7 @@ def cmd_intake_import(a):
 
 def cmd_create(a):
     root = project_root(a.project)
-    body = pathlib.Path(a.body_file).read_text() if a.body_file else ""
+    body = pathlib.Path(a.body_file).read_text(encoding="utf-8") if a.body_file else ""
     source = {"type": a.source_type or ("subtask" if a.parent else "manual")}
     if a.source_ref:
         source["ref"] = a.source_ref
@@ -503,7 +516,7 @@ def _load_followups(path):
     """Follow-up questions asked after Approve, so the dashboard can ask them too:
     [{id, question, options: [{label, description}], recommended: <option index>, multi: bool}]."""
     try:
-        fus = json.loads(pathlib.Path(path).read_text())
+        fus = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as e:
         die(f"--followups: cannot read {path}: {e}")
     if not isinstance(fus, list) or len(fus) > 12:
@@ -559,8 +572,21 @@ def _settle(artifact, gate, answers, note, by):
         lines.append(f"- **{x['id']}** {qs.get(x['id'], '')}: {ans} ({how})")
     if note:
         lines += ["", f"Note from the human: {note}"]
-    with open(artifact, "a") as f:
+    with open(artifact, "a", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def _lock(f):
+    """Hold an exclusive lock on open file f until it is closed."""
+    if fcntl:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        return
+    while True:  # msvcrt gives up after 10 s of trying; keep waiting, as flock does
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+            return
+        except OSError:
+            continue
 
 
 def cmd_decide(a):
@@ -569,8 +595,8 @@ def cmd_decide(a):
     decision, note = a.decision, a.note or ""
     # The session and the dashboard can answer the same gate: the lock makes check-and-record one step,
     # so the first answer wins and the second is refused.
-    with open(d / ".decide.lock", "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with open(d / ".decide.lock", "w", encoding="utf-8") as lock:
+        _lock(lock)
         st = derive(root, a.id)
         gate = st["gate"]
         if st["status"] != "awaiting-human" or not gate:
@@ -620,7 +646,6 @@ def cmd_decide(a):
 def cmd_wait(a):
     """Return dashboard decisions the session has not picked up yet, waiting for one if there is none.
     Each returned decision is marked picked up, so the next call does not return it again."""
-    import time
     root = project_root(a.project)
     for tid in a.ids:
         task_dir(root, tid)
@@ -677,7 +702,7 @@ def cmd_status(a):
 def cmd_config_set(a):
     root = project_root(a.project)
     f = adlc_dir(root) / "config.json"
-    cfg = json.loads(f.read_text())
+    cfg = json.loads(f.read_text(encoding="utf-8"))
     try:
         value = json.loads(a.value)
     except json.JSONDecodeError:
@@ -687,7 +712,7 @@ def cmd_config_set(a):
     for k in path:
         node = node.setdefault(k, {})
     node[last] = value
-    f.write_text(json.dumps(cfg, indent=2) + "\n")
+    f.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
     print(f"config {a.key} = {json.dumps(value)}")
 
 
@@ -751,7 +776,7 @@ def cmd_diff(a):
     wt = _require_worktree(st)
     now_tree = _worktree_tree(wt)
     full = git("diff", "--find-renames", st["base_sha"], now_tree, cwd=wt)
-    (task_dir(root, a.id) / "changes.diff").write_text(full + ("\n" if full else ""))
+    (task_dir(root, a.id) / "changes.diff").write_text(full + ("\n" if full else ""), encoding="utf-8")
     base = st.get("snapshot_tree") if a.since_snapshot else st["base_sha"]
     if a.since_snapshot and not base:
         die("no snapshot recorded; run `snapshot` before the loop")
@@ -792,12 +817,12 @@ def cmd_walkthrough(a):
         die("no snapshot recorded; run `snapshot` before the loop")
     now_tree = _worktree_tree(wt)
     full = git("diff", "--find-renames", st["base_sha"], now_tree, cwd=wt)
-    (d / "changes.diff").write_text(full + ("\n" if full else ""))
+    (d / "changes.diff").write_text(full + ("\n" if full else ""), encoding="utf-8")
     paths = [p for p in git("diff", "--find-renames", "--name-only", base, now_tree, cwd=wt).splitlines() if p]
     # not through git(): it strips the output, and the stat's first line starts with alignment spaces
     stat = subprocess.run(["git", "diff", "--find-renames", "--stat", base, now_tree], cwd=wt,
-                          capture_output=True, text=True).stdout.rstrip()
-    report = (d / "impl-report.md").read_text() if (d / "impl-report.md").exists() else ""
+                          capture_output=True, text=True, encoding="utf-8", errors="replace").stdout.rstrip()
+    report = (d / "impl-report.md").read_text(encoding="utf-8") if (d / "impl-report.md").exists() else ""
     title, entries, other = _loop_sections(report)
     label = title.split(":", 1)[1].strip() if ":" in title else ""
     paths = [p for p in entries if p in paths] + [p for p in paths if p not in entries]  # the implementer's order
@@ -818,7 +843,7 @@ def cmd_walkthrough(a):
     for name, label in (("deviations from plan", "Deviations from plan"), ("tests", "Tests")):
         if other.get(name):
             out += [f"## {label}", "", other[name], ""]
-    (d / "walkthrough.md").write_text("\n".join(out))
+    (d / "walkthrough.md").write_text("\n".join(out), encoding="utf-8")
     dev = other.get("deviations from plan", "").strip()
     digest.append("Deviations: " + ("none" if not dev or dev.lower().startswith("none") else dev.splitlines()[0]))
     if other.get("tests"):
@@ -841,13 +866,13 @@ def cmd_source_split(a):
         c = derive(root, cid)
         if c["source"].get("type") == "github":
             continue  # already published
-        body = (task_dir(root, cid) / "task.md").read_text().split("---\n", 2)[-1].strip()
+        body = (task_dir(root, cid) / "task.md").read_text(encoding="utf-8").split("---\n", 2)[-1].strip()
         url = gh("issue", "create", "-R", repo, "--title", c["title"],
                  "--body", f"{body}\n\nPart of #{parent_n} · created by ADLC ({cid})", cwd=root)
         n = url.rstrip("/").rsplit("/", 1)[-1]
         issue_id = gh("api", f"repos/{repo}/issues/{n}", "--jq", ".id", cwd=root)
         linked = subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{parent_n}/sub_issues",
-                                 "-F", f"sub_issue_id={issue_id}"], cwd=root, capture_output=True, text=True)
+                                 "-F", f"sub_issue_id={issue_id}"], cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace")
         append_event(root, cid, {"ev": "set", "key": "source",
                                  "value": {"type": "github", "ref": n, "url": url, "repo": repo}})
         out.append({"id": cid, "issue": url, "linked_as_sub_issue": linked.returncode == 0})
@@ -954,6 +979,8 @@ def cmd_list(a):
 
 
 def main():
+    for stream in (sys.stdout, sys.stderr):  # Windows pipes default to the system code page
+        stream.reconfigure(encoding="utf-8", errors="replace")
     p = argparse.ArgumentParser(prog="adlc.py", description=__doc__.split("\n")[0])
     p.add_argument("--project", help="project root (default: nearest .adlc/ or git toplevel)")
     sub = p.add_subparsers(dest="cmd", required=True)

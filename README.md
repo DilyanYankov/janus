@@ -30,6 +30,8 @@ To try it in one session without installing: `claude --plugin-dir /path/to/janus
 
 Requirements: `python3`, `git`, and for GitHub issues and the PR stage, `gh` logged in to GitHub.
 
+On Windows, install Git for Windows (Claude Code needs Git Bash) and Python from the Microsoft Store: Janus runs `python3`, which the Store version provides and the python.org installer does not (it provides `python` and `py`). Check that `python3 --version` works in a new terminal before installing the plugin.
+
 ## Use
 
 In the repo you want to work on:
