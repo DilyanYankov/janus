@@ -2,7 +2,7 @@
 
 *The Roman god of gates and transitions, with one face on what was decided and one on what comes next.*
 
-Janus is a Claude Code plugin that runs an **AI development life cycle (ADLC)**: it takes a task from intake to an open pull request. Subagents do the work of each stage; you decide at the gates between them. A live dashboard shows every task across your projects.
+Janus is a Claude Code plugin that runs an **AI development life cycle (ADLC)**: it takes a task from intake to an open pull request. Subagents do the work of each stage; you decide at the gates between them. The session itself only dispatches: it records state, starts agents and relays their reports, so one task's gate never holds up another's work. A live dashboard shows every task across your projects.
 
 ```
 intake → analysis → plan → implement → test → review → PR → close-out
@@ -12,9 +12,9 @@ intake → analysis → plan → implement → test → review → PR → close-
 
 | Gate | What happens |
 |---|---|
-| **HARD** | Stops until you choose **Approve**, **Explain simpler**, **Revise** (with feedback) or **Abort**. Edit the document before approving and Janus notices and uses your version. |
+| **HARD** | Stops until you choose **Approve**, **Explain simpler** (once per gate), **Revise** (with feedback) or **Abort**. Edit the document before approving and Janus notices and uses your version. |
 | light | One-question confirmation |
-| summary | Shows each changed file's diff with what changed, why, the approach and the risk, then continues |
+| summary | Shows one line per changed file and writes the full walkthrough (each file's diff with what changed, why, the approach and the risk) to the dashboard, then continues |
 | loop | Test failures go back to Implement automatically, up to `max_test_loops`, then ask you |
 
 The gate question is always asked on its own. Follow-ups (the plan's decisions, which review findings to fix) come in a second question, only after you approve.
@@ -42,7 +42,7 @@ To resume a task, in any session, run `/janus:run T-002`. Each task gets its own
 - **In one session:** `/janus:run T-002 T-003`, or say "also run T-004" mid-session. Agents for every task keep working while you answer. Gates queue up, longest wait first, and each question says how many more are waiting (`Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)`). `adlc.py gates` prints the queue.
 - **In separate sessions:** one task per session, each asking its own gates.
 
-**Explain simpler**, at every hard gate, retells the analysis, plan, review or PR in plain language, with a box-and-arrow picture: the parts a task touches (or its subtasks), what a plan or PR changes, or where review findings sit. It is saved as `<artifact>-explained.md`, and the dashboard draws the picture as a flowchart.
+**Explain simpler**, at every hard gate, retells the analysis, plan, review or PR in plain language, with a box-and-arrow picture: the parts a task touches (or its subtasks), what a plan or PR changes, or where review findings sit. An explainer agent writes it to `<artifact>-explained.md` while other tasks keep moving, and the dashboard draws the picture as a flowchart.
 
 A task is **Paused** when nobody is working on it: you closed its session mid-stage (a plugin hook pauses it), you said "pause", or it is a subtask from a split that has not been started. A paused task's clock stops. Tasks waiting at a gate stay **Needs you**.
 
@@ -58,7 +58,7 @@ Nothing is written to GitHub before the gate that approved it.
 
 ## Dashboard
 
-- **Needs you:** tasks waiting on your decision, longest wait first, with the question being asked. **Decide** answers the gate right there: Approve (Continue at light gates), Explain simpler, Revise with feedback, or Abort (click twice). With Approve, type your answers to the follow-ups (the plan's decisions, which findings to fix); any you leave out take the recommended option. The documents drawer has the same button.
+- **Needs you:** tasks waiting on your decision, longest wait first, with the question being asked. **Decide** answers the gate right there: Approve (Continue at light gates), Explain simpler, Revise with feedback, or Abort (click twice). With Approve, the dialog asks the gate's follow-up questions (the plan's decisions, the analysis's open questions, which findings to fix), with the recommended option already picked, and puts the cursor on them. An expanded task and the documents drawer show the open gate with its answers as buttons.
 - **Pipeline:** one row per task with an 8-stage strip and its status: agent working, needs you, paused, done.
 - **Metrics:** agent time vs time waiting on you per stage, implementation loops, test failures, revisions, and review findings fixed.
 - **Documents:** every artifact the agents wrote, in pipeline order, formatted, with chips for test results, review verdicts and severities, and a per-file diff viewer.
@@ -103,9 +103,9 @@ Edit `.adlc/config.json`, or run `python3 plugins/janus/scripts/adlc.py config-s
 .claude-plugin/marketplace.json     marketplace
 plugins/janus/
   .claude-plugin/plugin.json
-  skills/run/                       /janus:run: orchestrator and gates (+ pr.md, intake-sources.md, explain-simpler.md)
+  skills/run/                       /janus:run: the dispatching orchestrator and gates (+ pr.md, intake-sources.md)
   skills/dashboard/                 /janus:dashboard
-  agents/                           analyst, planner, implementer, tester, reviewer
+  agents/                           analyst, planner, implementer, tester, reviewer, explainer, writer
   hooks/hooks.json                  pauses a session's working tasks when it ends
   scripts/adlc.py                   state and metrics CLI, the only writer of .adlc/ state
   scripts/session_hook.py
