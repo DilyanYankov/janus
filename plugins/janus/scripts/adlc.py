@@ -16,6 +16,7 @@ Global:
 """
 import argparse
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -38,6 +39,7 @@ DEFAULT_CONFIG = {
     "test_command": "",
     "max_test_loops": 3,
     "max_review_rounds": 2,
+    "gate_answers": "terminal",     # terminal: the session asks each gate | dashboard: answered in the dashboard
     "gates": {
         "intake": "light",
         "analysis": "hard",
@@ -170,7 +172,8 @@ def derive(root, tid):
         "status": "new",          # working | awaiting-human | paused | done | split | aborted | blocked
         "mode": None,             # work | wait | None (paused or final: the clock is stopped)
         "since": None,            # start of the current interval (for live timers)
-        "gate": None,             # open gate: {stage, kind, question}
+        "gate": None,             # open gate: {stage, kind, question, artifact, opened}
+        "pending_decision": None, # a dashboard decision the session has not picked up yet (`wait`)
         "paused_at": None,
         "paused_reason": None,    # "session ended" | "not started" | the human's words
         "created_at": None,
@@ -233,7 +236,10 @@ def derive(root, tid):
         elif kind == "decision":
             dec = ev["decision"]
             st["decisions"].append({"t": ev["t"], "stage": st["stage"], "decision": dec,
-                                    "note": ev.get("note", "")})
+                                    "note": ev.get("note", ""), "by": ev.get("by", "session")})
+            if ev.get("by") == "dashboard":
+                st["pending_decision"] = {"t": ev["t"], "stage": st["stage"], "decision": dec,
+                                          "note": ev.get("note", "")}
             if dec == "explain":
                 st["stages"][st["stage"]]["explanations"] = st["stages"][st["stage"]].get("explanations", 0) + 1
                 last_t = t
@@ -246,6 +252,8 @@ def derive(root, tid):
                 st["status"], st["mode"], st["finished_at"] = "aborted", None, ev["t"]
             else:
                 st["status"], st["mode"] = "working", "work"
+        elif kind == "ack":
+            st["pending_decision"] = None  # the session picked the dashboard decision up
         elif kind == "test":
             st["test_runs"] += 1
             if ev["result"] == "fail":
@@ -507,14 +515,50 @@ def cmd_decide(a):
     root = project_root(a.project)
     d = task_dir(root, a.id)
     decision, note = a.decision, a.note or ""
-    gate = derive(root, a.id)["gate"] or {}
-    if decision == "approve" and gate.get("artifact") and _hash(d / gate["artifact"]) != gate.get("artifact_sha"):
-        decision = "edit"  # approved after the human changed the artifact
-    append_event(root, a.id, {"ev": "decision", "decision": decision, "note": note})
+    # The session and the dashboard can answer the same gate: the lock makes check-and-record one step,
+    # so the first answer wins and the second is refused.
+    with open(d / ".decide.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        st = derive(root, a.id)
+        gate = st["gate"]
+        if st["status"] != "awaiting-human" or not gate:
+            last = st["decisions"][-1] if st["decisions"] else None
+            follow = f"pick it up with `wait {a.id} --timeout 0`" if last and last.get("by") == "dashboard" \
+                else f"see `show {a.id}`"
+            die(f"{a.id} has no open gate" + (f": it was already answered ({last['decision']}, from the "
+                f"{last.get('by', 'session')}); {follow} and follow that answer." if last else "."))
+        if a.expect_opened and gate.get("opened") != a.expect_opened:
+            die(f"{a.id}'s gate changed since this answer was given; nothing recorded.")
+        if decision == "explain" and gate.get("kind") != "hard":
+            die("Explain simpler is offered only at hard gates.")
+        if decision == "approve" and gate.get("artifact") and _hash(d / gate["artifact"]) != gate.get("artifact_sha"):
+            decision = "edit"  # approved after the human changed the artifact
+        append_event(root, a.id, {"ev": "decision", "decision": decision, "note": note, "by": a.by})
     if decision == "edit":
         print(f"{a.id} decision: edit ({gate['artifact']} was changed by the human; re-read it before going on)")
     else:
         print(f"{a.id} decision: {decision}")
+
+
+def cmd_wait(a):
+    """Return dashboard decisions the session has not picked up yet, waiting for one if there is none.
+    Each returned decision is marked picked up, so the next call does not return it again."""
+    import time
+    root = project_root(a.project)
+    for tid in a.ids:
+        task_dir(root, tid)
+    deadline = None if a.timeout is None else time.monotonic() + a.timeout
+    while True:
+        found = []
+        for tid in a.ids:
+            pd = derive(root, tid).get("pending_decision")
+            if pd:
+                append_event(root, tid, {"ev": "ack"})
+                found.append({"id": tid, **pd})
+        if found or (deadline is not None and time.monotonic() >= deadline):
+            print(json.dumps(found, indent=2))
+            return
+        time.sleep(1)
 
 
 def cmd_test(a):
@@ -916,7 +960,14 @@ def main():
     s.add_argument("id")
     s.add_argument("decision", choices=DECISIONS)
     s.add_argument("--note")
+    s.add_argument("--by", choices=["session", "dashboard"], default="session")
+    s.add_argument("--expect-opened", help="refuse unless the open gate is the one opened at this time")
     s.set_defaults(fn=cmd_decide)
+
+    s = sub.add_parser("wait", help="dashboard decisions not picked up yet; waits for one if there is none")
+    s.add_argument("ids", nargs="+")
+    s.add_argument("--timeout", type=float, help="seconds to wait (0: just check); default: until one arrives")
+    s.set_defaults(fn=cmd_wait)
 
     s = sub.add_parser("test", help="record a test run result")
     s.add_argument("id")

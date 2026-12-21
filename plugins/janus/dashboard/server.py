@@ -1,16 +1,24 @@
 #!/usr/bin/env python3
-"""Janus dashboard: a local, read-only view of every registered project's tasks.
+"""Janus dashboard: a local view of every registered project's tasks, where gates can be answered.
 
 Serves index.html plus these endpoints, on 127.0.0.1 only:
-  /api/state                               all projects and their task states
-  /api/events                              Server-Sent Events: "change" whenever any task file changes
-  /api/artifact?project=<path>&id=<T-001>&name=<plan.md>   one task artifact (text)
+  GET  /api/state                          all projects and their task states
+  GET  /api/events                         Server-Sent Events: "change" whenever any task file changes
+  GET  /api/artifact?project=<path>&id=<T-001>&name=<plan.md>   one task artifact (text)
+  POST /api/decide                         answer an open gate, through `adlc.py decide`
+
+The only write is /api/decide, and it goes through adlc.py, the single writer of task state. It needs
+the token this server put into the page it served, so another website open in the browser cannot
+answer gates: it can send a request to localhost but cannot read the page to learn the token. Host and
+Origin are checked too, against a site that points its own domain at 127.0.0.1.
 """
 import argparse
 import json
 import os
 import pathlib
 import re
+import secrets
+import subprocess
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -22,6 +30,9 @@ ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "test-report
              "review.md", "pr.md", "closeout.md", "changes.diff", "analysis-explained.md", "plan-explained.md",
              "review-explained.md", "pr-explained.md"}
 TASK_ID = re.compile(r"^T-\d+$")
+ADLC = HERE.parent / "scripts" / "adlc.py"
+TOKEN = secrets.token_urlsafe(24)  # new on every start; only pages this server served know it
+DASHBOARD_DECISIONS = {"approve", "revise", "abort", "explain"}
 # pipeline order and the label each artifact gets in the viewer
 DOC_ORDER = ["task.md", "analysis.md", "analysis-explained.md", "plan.md", "plan-explained.md", "impl-report.md", "changes.diff",
              "test-report.md", "review.md", "review-explained.md", "pr.md", "pr-explained.md", "closeout.md"]
@@ -194,10 +205,18 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError, OSError):
             return  # the page closed or reloaded
 
+    def local_host(self):
+        """The request names this server by a local name: refuses a foreign domain pointed at 127.0.0.1."""
+        port = self.server.server_address[1]
+        return self.headers.get("Host", "") in (f"localhost:{port}", f"127.0.0.1:{port}")
+
     def do_GET(self):
         u = urlparse(self.path)
+        if not self.local_host():
+            return self.send(403, "forbidden", "text/plain")
         if u.path in ("/", "/index.html"):
-            return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+            page = (HERE / "index.html").read_text().replace("__JANUS_TOKEN__", TOKEN)
+            return self.send(200, page, "text/html; charset=utf-8")
         if u.path == "/api/events":
             return self.stream_changes()
         if u.path == "/api/state":
@@ -213,6 +232,43 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, "not found", "text/plain")
             return self.send(200, f.read_text(), "text/plain; charset=utf-8")
         self.send(404, "not found", "text/plain")
+
+
+    def do_POST(self):
+        def reply(code, **body):
+            self.send(code, json.dumps(body), "application/json")
+        port = self.server.server_address[1]
+        origin = self.headers.get("Origin")
+        if not self.local_host() or (origin and origin not in (f"http://localhost:{port}", f"http://127.0.0.1:{port}")) \
+                or not secrets.compare_digest(self.headers.get("X-Janus-Token", ""), TOKEN):
+            return reply(403, error="forbidden")
+        if urlparse(self.path).path != "/api/decide":
+            return reply(404, error="not found")
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+            if not 0 < n <= 64_000 or not self.headers.get("Content-Type", "").startswith("application/json"):
+                return reply(400, error="expected a JSON body")
+            q = json.loads(self.rfile.read(n))
+        except (ValueError, json.JSONDecodeError):
+            return reply(400, error="expected a JSON body")
+        project, tid, decision = q.get("project"), q.get("id", ""), q.get("decision")
+        note, opened = str(q.get("note") or "").strip(), q.get("opened")
+        if project not in {p["path"] for p in registry()} or not TASK_ID.match(tid) \
+                or decision not in DASHBOARD_DECISIONS:
+            return reply(400, error="unknown project, task or decision")
+        if decision == "revise" and not note:
+            return reply(400, error="Say what should change: Revise needs feedback.")
+        cmd = [sys.executable, str(ADLC), "--project", project, "decide", tid, decision,
+               "--note", note, "--by", "dashboard"]
+        if opened:
+            cmd += ["--expect-opened", str(opened)]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+        except subprocess.TimeoutExpired:
+            return reply(500, error="recording the decision timed out")
+        if r.returncode != 0:
+            return reply(409, error=(r.stderr or r.stdout).strip().removeprefix("adlc: "))
+        return reply(200, ok=True, message=r.stdout.strip())
 
 
 def main():
