@@ -109,6 +109,7 @@ def registry():
 
 DEFAULT_GATES = {"intake": "light", "analysis": "hard", "plan": "hard", "implement": "summary",
                  "test": "escalate", "review": "hard", "pr": "hard", "closeout": "light"}
+DEFAULT_CURRENCY = {"code": "EUR", "per_usd": 0.934, "as_of": "ECB reference rate, 2026-12-21"}  # as in adlc.py
 POLL_S = 0.25        # how often the event stream checks for file changes
 HEARTBEAT_S = 15     # keeps idle connections from being dropped by the browser
 
@@ -121,6 +122,11 @@ def fingerprint():
         if f.exists():
             sig.append((f.name, f.stat().st_mtime_ns))
     for p in registry():
+        try:
+            st = os.stat(os.path.join(p["path"], ".adlc", "usage.json"))
+            sig.append((p["path"], st.st_mtime_ns, st.st_size))
+        except OSError:
+            pass
         tdir = os.path.join(p["path"], ".adlc", "tasks")
         try:
             for task in os.scandir(tdir):
@@ -157,14 +163,31 @@ def state():
                     st["artifacts"] = [x["name"] for x in docs]
                     st["docs"] = docs
                     tasks.append(st)
-        gates = dict(DEFAULT_GATES)
+        gates, currency = dict(DEFAULT_GATES), dict(DEFAULT_CURRENCY)
         try:
-            gates.update(json.loads((root / ".adlc" / "config.json").read_text(encoding="utf-8")).get("gates", {}))
+            cfg = json.loads((root / ".adlc" / "config.json").read_text(encoding="utf-8"))
+            gates.update(cfg.get("gates", {}))
+            currency.update(cfg.get("currency", {}))
         except (OSError, json.JSONDecodeError):
             pass
         projects.append({"name": p.get("name", root.name), "path": str(root),
-                         "missing": not root.exists(), "tasks": tasks, "gates": gates})
+                         "missing": not root.exists(), "tasks": tasks, "gates": gates,
+                         "session_tokens": session_tokens(root), "currency": currency})
     return {"projects": projects}
+
+
+def session_tokens(root):
+    """Totals of the sessions that drove this project's tasks (adlc.py keeps them in usage.json)."""
+    try:
+        sessions = json.loads((root / ".adlc" / "usage.json").read_text(encoding="utf-8"))["sessions"]
+    except (OSError, ValueError, KeyError):
+        return None
+    tot = {"new": 0, "cache_read": 0, "usd": 0, "unpriced": 0, "sessions": len(sessions)}
+    for e in sessions.values():
+        tot["new"] += e.get("input", 0) + e.get("cache_write", 0) + e.get("output", 0)
+        for k in ("cache_read", "usd", "unpriced"):
+            tot[k] += e.get(k, 0)
+    return tot
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -161,7 +161,7 @@ dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
 /* task rows */
 .list { overflow: hidden; }
 .row { display: grid; align-items: center; gap: 16px; padding: 12px 16px; border-top: 1px solid var(--border);
-  grid-template-columns: 54px minmax(200px, 3fr) 214px 196px 64px 64px; cursor: pointer; }
+  grid-template-columns: 54px minmax(200px, 3fr) 214px 196px 64px 76px 64px; cursor: pointer; }
 .row:first-child { border-top: none; }
 .row:hover { background: var(--hover); }
 .row .id { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; }
@@ -172,8 +172,10 @@ dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
 .num { font-variant-numeric: tabular-nums; text-align: right; font-size: 13px; }
 .num small { display: block; color: var(--text-secondary); font-size: 11px; }
 .colhead { display: grid; gap: 16px; padding: 0 16px 6px; color: var(--text-secondary); font-size: 11px;
-  grid-template-columns: 54px minmax(200px, 3fr) 214px 196px 64px 64px; }
+  grid-template-columns: 54px minmax(200px, 3fr) 214px 196px 64px 76px 64px; }
 .colhead .r { text-align: right; }
+h2 .h2-note { font: 400 12px system-ui, -apple-system, "Segoe UI", sans-serif; text-transform: none; letter-spacing: 0;
+  margin-left: 10px; }
 
 /* pipeline strip */
 .pipe { display: flex; gap: 2px; }
@@ -500,6 +502,7 @@ function detail(t) {
       <dl class="facts">
         <dt>Agent time</dt><dd>${dur(work)}</dd>
         <dt>Waiting on you</dt><dd>${dur(wait)}</dd>
+        <dt>Cost</dt><dd${t.tokens ? ` title="${esc(costTip(currencyOf(t), tokenTip(t.tokens)))}"` : ""}>${t.tokens ? `${money(t.tokens.usd, currencyOf(t), t.tokens.unpriced)} · <span class="muted">${tok(t.tokens.new)} new tokens, ${tok(t.tokens.cache_read)} cached, ${t.tokens.runs} agent run${t.tokens.runs === 1 ? "" : "s"}</span>` : '<span class="muted">none recorded</span>'}</dd>
         <dt>Implementation loops</dt><dd>${t.impl_loops}</dd>
         <dt>Test runs</dt><dd>${t.test_runs} (${t.test_failures} failed)</dd>
         <dt>Revisions</dt><dd>${revisions(t)}</dd>
@@ -509,6 +512,7 @@ function detail(t) {
         ${t.parent ? `<dt>Parent</dt><dd>${esc(t.parent)}</dd>` : ""}
         ${t.children?.length ? `<dt>Subtasks</dt><dd>${t.children.map(esc).join(", ")}</dd>` : ""}
       </dl>
+      ${tokensByStage(t)}
       <h3>Gate decisions</h3><ul class="timeline">${decisions}</ul>
     </div>
   </div>`;
@@ -520,6 +524,48 @@ function statusSub(t, inStage) {
   const stage = NAMES[STAGES.indexOf(t.stage)];
   if (t.status === "paused") return `${stage} · ${esc(t.paused_reason || "paused")} ${ago(t.paused_at)}`;
   return `${stage} · ${dur(inStage)}`;
+}
+
+// Tokens: "new" (input, cache writes, output) drive the cost; cache reads cost about a tenth as much,
+// so they are shown apart and smaller. Agent runs count on their task; the sessions that drove the
+// tasks serve all of them, so they are shown per project.
+// Cost: priced in USD at Claude API list prices when recorded (adlc.py), shown in the project's currency.
+const DEFAULT_CURRENCY = { code: "EUR", per_usd: 0.934, as_of: "" };
+function currencyOf(t) {
+  return DATA.projects.find(p => p.path === t.project_path)?.currency || DEFAULT_CURRENCY;
+}
+function money(usd, cur, unpriced) {
+  const v = (usd || 0) * cur.per_usd;
+  const f = n => new Intl.NumberFormat(undefined, { style: "currency", currency: cur.code,
+    maximumFractionDigits: n >= 100 ? 0 : 2, minimumFractionDigits: n >= 100 ? 0 : 2 }).format(n);
+  return (unpriced ? "≥ " : "") + (v > 0 && v < 0.01 ? "< " + f(0.01) : f(v));
+}
+function costTip(cur, extra) {
+  return `Cost at Claude API list prices, in ${cur.code} at 1 USD = ${cur.per_usd} ${cur.code}${cur.as_of ? ` (${cur.as_of})` : ""}. `
+    + `On a Claude subscription you are not billed per token: this is what the same use would cost on the API.`
+    + (extra ? " " + extra : "");
+}
+function tokenTip(k) {
+  return `${k.new.toLocaleString()} new tokens (input, cache writes, output) and ${k.cache_read.toLocaleString()} cache reads.`
+    + (k.unpriced ? ` ${k.unpriced.toLocaleString()} tokens are from a model without a known price, so the cost is a lower bound.` : "");
+}
+function tok(n) {
+  return n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n || 0);
+}
+function tokenCell(t) {
+  const k = t.tokens, cur = currencyOf(t);
+  return k ? `<div class="num" title="${esc(costTip(cur, tokenTip(k)))}">${money(k.usd, cur, k.unpriced)}<small>${tok(k.new)} tokens</small></div>`
+           : `<div class="num"><span class="muted">–</span><small>cost</small></div>`;
+}
+function tokensByStage(t) {
+  const k = t.tokens, cur = currencyOf(t);
+  if (!k) return "";
+  const rows = [...STAGES, "other"].filter(s => k.by_stage[s]).map(s => {
+    const b = k.by_stage[s];
+    return `<dt>${STAGES.includes(s) ? NAMES[STAGES.indexOf(s)] : "Other"}</dt>
+      <dd>${money(b.usd, cur)} · <span class="muted">${tok(b.new)} new · ${tok(b.cache_read)} cached · ${b.runs} run${b.runs === 1 ? "" : "s"}</span></dd>`;
+  }).join("");
+  return `<h3>Cost per stage</h3><dl class="facts">${rows}</dl>`;
 }
 
 function taskRow(t) {
@@ -539,8 +585,16 @@ function taskRow(t) {
       ${pipeline(t)}
       <div>${statusLabel(t)}<div class="sub">${statusSub(t, inStage)}</div></div>
       <div class="num">${t.impl_loops}<small>loops</small></div>
+      ${tokenCell(t)}
       <div class="num">${dur(work + wait)}<small>total</small></div>
     </div>${isOpen ? detail(t) : ""}`;
+}
+
+function sessionNote(p) {
+  const k = p.session_tokens;
+  if (!k) return "";
+  const tip = costTip(p.currency || DEFAULT_CURRENCY, `The sessions that ran /janus:run here (${k.sessions}). They serve every task at once, so they are not counted on any one task. ` + tokenTip(k));
+  return `<span class="h2-note muted" title="${esc(tip)}">Sessions: ${money(k.usd, p.currency || DEFAULT_CURRENCY, k.unpriced)} · ${tok(k.new)} new tokens · ${tok(k.cache_read)} cached</span>`;
 }
 
 function visibleTasks() {
@@ -573,6 +627,12 @@ function render() {
   const avgLoops = finished.length ? (finished.reduce((n, t) => n + t.impl_loops, 0) / finished.length).toFixed(1) : "–";
   const cycles = finished.map(t => (Date.parse(t.finished_at) - Date.parse(t.created_at)) / 1000).sort((a, b) => a - b);
   const median = cycles.length ? dur(cycles[Math.floor(cycles.length / 2)]) : "–";
+  // median cost per finished task, in the currency of the projects shown (if they share one)
+  const priced = finished.filter(t => t.tokens);
+  const curs = [...new Set(priced.map(t => currencyOf(t).code))];
+  const costs = priced.map(t => t.tokens.usd * currencyOf(t).per_usd).sort((a, b) => a - b);
+  const medianCost = costs.length && curs.length === 1
+    ? money(costs[Math.floor(costs.length / 2)] / currencyOf(priced[0]).per_usd, currencyOf(priced[0])) : "–";
 
   $("#meta").innerHTML = (live ? `<span class="live"><span class="dot" style="background:var(--good)"></span>live</span> · ` : "") +
     `${DATA.projects.length} project${DATA.projects.length === 1 ? "" : "s"} · updated ${ago(new Date(lastFetch).toISOString())}`;
@@ -581,6 +641,7 @@ function render() {
     <div class="face back"><h3>◂ Looking back</h3><div class="tiles">
       <div class="kpi"><div class="l">Median cycle time</div><div class="v">${median}</div></div>
       <div class="kpi"><div class="l">Avg implementation loops</div><div class="v">${avgLoops}</div></div>
+      <div class="kpi" title="${esc(costTip(priced.length ? currencyOf(priced[0]) : DEFAULT_CURRENCY, "Agent runs only; the sessions are shown per project."))}"><div class="l">Median cost per task</div><div class="v">${medianCost}</div></div>
       <div class="kpi"><div class="l">Done, last 7 days</div><div class="v">${doneWeek.length}</div></div>
     </div></div>
     <div class="axis" aria-hidden="true"><svg><use href="${mark}"/></svg><span>JANVS</span></div>
@@ -611,8 +672,8 @@ function render() {
   $("#projects").innerHTML = !DATA.projects.length
     ? `<div class="card empty">No projects registered yet. In a repo, run <code>/janus:run</code> to set one up.</div>`
     : !anyTasks ? `<div class="card empty">No ${$("#fin").checked ? "" : "in-flight "}tasks. Drop a task file into <code>.adlc/inbox/</code> and run <code>/janus:run</code>.</div>`
-    : vis.filter(p => p.tasks.length).map(p => `<h2>${esc(p.name)}${p.missing ? ' <span class="muted">(folder missing)</span>' : ""}</h2>
-        <div class="colhead"><span>ID</span><span>Task</span><span>Pipeline</span><span>Status</span><span class="r">Loops</span><span class="r">Total</span></div>
+    : vis.filter(p => p.tasks.length).map(p => `<h2>${esc(p.name)}${p.missing ? ' <span class="muted">(folder missing)</span>' : ""}${sessionNote(p)}</h2>
+        <div class="colhead"><span>ID</span><span>Task</span><span>Pipeline</span><span>Status</span><span class="r">Loops</span><span class="r">Cost</span><span class="r">Total</span></div>
         <div class="card list">${p.tasks.map(taskRow).join("")}</div>`).join("");
 
   if (finished.length) {

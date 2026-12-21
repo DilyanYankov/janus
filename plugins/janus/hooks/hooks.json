@@ -8,6 +8,20 @@
         ]
       }
     ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session_hook.py\" agent", "timeout": 15 }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/session_hook.py\" turn", "timeout": 15 }
+        ]
+      }
+    ],
     "SessionEnd": [
       {
         "hooks": [
