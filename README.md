@@ -62,7 +62,8 @@ Nothing is written to GitHub before the gate that approved it.
 
 - **Needs you:** tasks waiting on your decision, longest wait first, with the question being asked. **Decide** answers the gate right there: Approve (Continue at light gates), Explain simpler, Revise with feedback, or Abort (click twice). With Approve, the dialog asks the gate's follow-up questions (the plan's decisions, the analysis's open questions, which findings to fix), with the recommended option already picked, and puts the cursor on them. An expanded task and the documents drawer show the open gate with its answers as buttons.
 - **Pipeline:** one row per task with an 8-stage strip and its status: agent working, needs you, paused, done.
-- **Metrics:** agent time vs time waiting on you per stage, implementation loops, test failures, revisions, and review findings fixed.
+- **Metrics:** agent time vs time waiting on you per stage, implementation loops, test failures, revisions, review findings fixed, and tokens.
+- **Cost and tokens:** each task shows what its agents cost at Claude API list prices, in euros by default, with the tokens behind it: new tokens (input, cache writes and output) and cache reads, and a breakdown per stage. Each model call is priced in USD when it is recorded, from the model, the cache-write type (5 minutes or 1 hour), Haiku's long-prompt tier, fast mode and US-only routing; the dashboard converts it with the project's `currency` setting. On a Claude subscription you are not billed per token, so read it as what the same use would cost on the API. The session that runs `/janus:run` serves every task at once, so its cost is shown per project, next to the project's name, not on any one task. Hooks record usage as agents finish and as the session works; for tasks from before, run `python3 <plugin>/scripts/adlc.py usage-import` in the project, which reads Claude Code's logs (kept about 30 days) and can be run again safely. The price table is `PRICES` in `adlc.py`; costs already recorded keep the prices of the day they were recorded.
 - **Documents:** every artifact the agents wrote, in pipeline order, formatted, with chips for test results, review verdicts and severities, and a per-file diff viewer.
 
 It updates live: the server pushes a change the moment any task file changes.
@@ -77,6 +78,7 @@ The server listens on localhost only. Its one write, answering a gate, goes thro
 |---|---|
 | `.adlc/config.json` | Project settings (below) |
 | `.adlc/inbox/` | Local task source; finished tasks move to `inbox/done/` |
+| `.adlc/usage.json` | Tokens of the sessions that drove this project's tasks |
 | `.adlc/tasks/T-NNN/` | `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `changes.diff`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`, plus `events.jsonl` (the source of truth) and `state.json` (derived from it) |
 | `~/.adlc/registry.json` | Projects the dashboard watches |
 | `~/.adlc/worktrees/<project>/<task>/` | One git worktree per task |
@@ -98,6 +100,7 @@ Edit `.adlc/config.json`, or run `python3 plugins/janus/scripts/adlc.py config-s
 | `worktree_root` | `~/.adlc/worktrees` | |
 | `gates.<stage>` | see the diagram | `hard`, `light`, `summary` or `escalate` |
 | `gate_answers` | `terminal` | `dashboard`: the session never asks gates and waits for dashboard answers |
+| `currency` | `EUR`, 0.934 per USD | The currency costs are shown in and its rate per USD, for example `adlc.py config-set currency.per_usd 0.95` |
 
 ## Layout
 
@@ -108,7 +111,7 @@ plugins/janus/
   skills/run/                       /janus:run: the dispatching orchestrator and gates (+ pr.md, intake-sources.md)
   skills/dashboard/                 /janus:dashboard
   agents/                           analyst, planner, implementer, tester, reviewer, explainer, writer
-  hooks/hooks.json                  pauses a session's working tasks when it ends
+  hooks/hooks.json                  records tokens as agents finish and the session works; pauses a session's working tasks when it ends
   scripts/adlc.py                   state and metrics CLI, the only writer of .adlc/ state
   scripts/session_hook.py
   dashboard/                        server.py + index.html

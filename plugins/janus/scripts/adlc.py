@@ -46,6 +46,8 @@ DEFAULT_CONFIG = {
     "max_test_loops": 3,
     "max_review_rounds": 2,
     "gate_answers": "terminal",     # terminal: the session asks each gate | dashboard: answered in the dashboard
+    # costs are priced in USD (what the API bills) and shown in this currency; per_usd = units per 1 USD
+    "currency": {"code": "EUR", "per_usd": 0.934, "as_of": "ECB reference rate, 2026-12-21"},
     "gates": {
         "intake": "light",
         "analysis": "hard",
@@ -66,7 +68,7 @@ def now():
 
 
 def parse_t(s):
-    return dt.datetime.fromisoformat(s)
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
 
 
 def die(msg, code=1):
@@ -197,8 +199,10 @@ def derive(root, tid):
         "worktree": None,
         "base_sha": None,
         "pr_url": None,
+        "tokens": None,           # {new, cache_read, input, cache_write, output, usd, unpriced, runs, by_stage}
     }
     last_t = None
+    runs = {}                     # agent run id -> its latest usage event
 
     def close_interval(t):
         if last_t and st["stage"] and st["mode"]:
@@ -206,6 +210,9 @@ def derive(root, tid):
             st["stages"][st["stage"]][st["mode"]] += secs
 
     for ev in events:
+        if ev["ev"] == "usage":   # token counts, recorded when an agent finishes: not a step, so no clock moves
+            runs[ev["agent_id"]] = ev
+            continue
         t = parse_t(ev["t"])
         close_interval(t)
         kind = ev["ev"]
@@ -286,6 +293,19 @@ def derive(root, tid):
         last_t = t
         st["updated_at"] = ev["t"]
     st["since"] = st["updated_at"] if st["mode"] else None
+    if runs:
+        tok = {**{k: 0 for k in SUM_KEYS}, "runs": len(runs), "by_stage": {}}
+        for ev in runs.values():
+            bs = tok["by_stage"].setdefault(ev.get("stage") or "other",
+                                            {"new": 0, "cache_read": 0, "usd": 0, "runs": 0})
+            bs["runs"] += 1
+            for k in SUM_KEYS:
+                tok[k] += ev.get(k, 0)
+            bs["new"] += _new(ev)
+            bs["cache_read"] += ev.get("cache_read", 0)
+            bs["usd"] += ev.get("usd", 0)
+        tok["new"] = _new(tok)
+        st["tokens"] = tok
     return st
 
 
@@ -294,15 +314,19 @@ def rebuild(root, tid):
     d = adlc_dir(root) / "tasks" / tid
     tmp = d / "state.json.tmp"
     tmp.write_text(json.dumps(st, indent=2), encoding="utf-8")
+    _replace(tmp, d / "state.json")
+    return st
+
+
+def _replace(tmp, dst):
     for attempt in range(50):
         try:
-            tmp.replace(d / "state.json")
-            break
-        except PermissionError:  # Windows: the dashboard has state.json open for a moment
+            tmp.replace(dst)
+            return
+        except PermissionError:  # Windows: the dashboard has dst open for a moment
             if attempt == 49:
                 raise
             time.sleep(0.05)
-    return st
 
 
 def all_states(root):
@@ -310,6 +334,213 @@ def all_states(root):
     if not tdir.exists():
         return []
     return [derive(root, p.name) for p in sorted(tdir.iterdir()) if (p / "events.jsonl").exists()]
+
+
+# ---------- token usage ----------
+# Claude Code logs every model call with its token counts. Janus records them per task, for each agent
+# run (from the agent's log when it finishes), and per project, for the sessions that drove the tasks
+# (they serve every task at once, so they are not split between tasks).
+# "New" tokens (input, cache writes, output) drive the cost; cache reads cost about a tenth as much.
+
+USAGE_KEYS = ("input", "cache_write", "cache_read", "output")
+SUM_KEYS = USAGE_KEYS + ("usd", "unpriced")  # usd: cost at API list prices; unpriced: tokens of unknown models
+TASK_REF = re.compile(r"\bT-\d{3,}\b")
+
+# Claude API list prices in USD per million tokens: input, 5-minute cache write, 1-hour cache write,
+# cache read, output. From platform.claude.com/docs/en/about-claude/pricing, 2026-12-22.
+# A model id matches the longest key it starts with. Update this table when prices change; costs
+# already recorded keep the prices of the day they were recorded.
+PRICES_AS_OF = "2026-12-22"
+PRICES = {
+    "claude-fable-5-2": (8, 10, 16, 0.20, 40), "claude-mythos-5-2": (8, 10, 16, 0.20, 40),
+    "claude-fable-5-1": (10, 12.5, 20, 0.25, 50), "claude-mythos-5-1": (10, 12.5, 20, 0.25, 50),
+    "claude-fable-5": (10, 12.5, 20, 1, 50), "claude-mythos-5": (10, 12.5, 20, 1, 50),
+    "claude-opus-5-6": (4, 5, 8, 0.20, 20), "claude-opus-5-5": (4, 5, 8, 0.20, 20),
+    "claude-opus-5": (5, 6.25, 10, 0.50, 25), "claude-opus-4-8": (5, 6.25, 10, 0.50, 25),
+    "claude-opus-4-7": (5, 6.25, 10, 0.50, 25), "claude-opus-4-6": (5, 6.25, 10, 0.50, 25),
+    "claude-opus-4-5": (5, 6.25, 10, 0.50, 25),
+    "claude-sonnet-5-6": (2, 2.5, 4, 0.10, 10), "claude-sonnet-5-5": (2, 2.5, 4, 0.10, 10),
+    "claude-sonnet-5": (2, 2.5, 4, 0.20, 10), "claude-sonnet-4-6": (3, 3.75, 6, 0.30, 15),
+    "claude-sonnet-4-5": (3, 3.75, 6, 0.30, 15),
+    "claude-haiku-5-5": (0.10, 0.125, 0.20, 0.01, 0.50), "claude-haiku-4-5": (1, 1.25, 2, 0.10, 5),
+}
+HAIKU_LONG = ("claude-haiku-5-5", 100_000, (0.50, 0.625, 1, 0.05, 2.50))  # prompts over 100k tokens
+FAST_MULTIPLIER = 2.0   # fast mode: twice the standard prices (Opus 5.5/5.6, Opus 5, Fable 5.2)
+US_ONLY_MULTIPLIER = 1.1  # inference_geo "us"
+
+
+def _new(c):
+    return c.get("input", 0) + c.get("cache_write", 0) + c.get("output", 0)
+
+
+def _price(model):
+    model = (model or "").lower()
+    keys = [k for k in PRICES if model.startswith(k)]
+    return PRICES[max(keys, key=len)] if keys else None
+
+
+def _counts(u, model=None):
+    """Token counts of one model call, and its cost at API list prices."""
+    c = {"input": u.get("input_tokens") or 0, "cache_write": u.get("cache_creation_input_tokens") or 0,
+         "cache_read": u.get("cache_read_input_tokens") or 0, "output": u.get("output_tokens") or 0,
+         "usd": 0.0, "unpriced": 0}
+    tokens = sum(c[k] for k in USAGE_KEYS)
+    price = _price(model)
+    if not tokens:
+        return c
+    if not price:
+        if model != "<synthetic>":  # Claude Code's own placeholder messages carry no real usage
+            c["unpriced"] = tokens
+        return c
+    if model.startswith(HAIKU_LONG[0]) and c["input"] + c["cache_write"] + c["cache_read"] > HAIKU_LONG[1]:
+        price = HAIKU_LONG[2]
+    split = u.get("cache_creation") or {}
+    w1h = split.get("ephemeral_1h_input_tokens") or 0
+    w5m = c["cache_write"] - w1h
+    usd = (c["input"] * price[0] + w5m * price[1] + w1h * price[2] + c["cache_read"] * price[3]
+           + c["output"] * price[4]) / 1e6
+    if u.get("speed") == "fast":
+        usd *= FAST_MULTIPLIER
+    if u.get("inference_geo") == "us":
+        usd *= US_ONLY_MULTIPLIER
+    c["usd"] = usd
+    return c
+
+
+def _scan_usage(path, offset=0, last=None, sidechain=True):
+    """Add up the token counts in a Claude Code log from byte `offset` on.
+    One message can be logged several times in a row (once per content block); `last`, [message id,
+    its counts], carries the latest one between calls so it is counted once.
+    sidechain=False skips records of subagents, for a main session's log.
+    Returns (counts, new offset, last, time of the first prompt or reply read)."""
+    c = {k: 0 for k in SUM_KEYS}
+    first = None
+    with open(path, "rb") as f:
+        f.seek(offset)
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                break  # still being written: read it next time
+            offset += len(raw)
+            try:
+                r = json.loads(raw)
+            except ValueError:
+                continue
+            if r.get("type") in ("user", "assistant"):  # earlier records can be copies from the session
+                first = first or r.get("timestamp")
+            m = r.get("message") if r.get("type") == "assistant" else None
+            if not isinstance(m, dict) or not m.get("usage") or (r.get("isSidechain") and not sidechain):
+                continue
+            mid, cur = m.get("id") or r.get("uuid"), _counts(m["usage"], m.get("model"))
+            if last and last[0] == mid:  # the same message again: its latest counts replace the earlier ones
+                for k in SUM_KEYS:
+                    c[k] -= last[1].get(k, 0)
+            for k in SUM_KEYS:
+                c[k] += cur[k]
+            last = [mid, cur]
+    return c, offset, last, first
+
+
+def _janus_root(explicit):
+    """The project root if it uses Janus, else None: hooks run in every project."""
+    root = project_root(explicit)
+    return root if (adlc_dir(root) / "config.json").exists() else None
+
+
+def _agent_task(path):
+    """(task id, agent type) of a subagent log: from its .meta.json description ("Test T-018"),
+    else from the first task id in its prompt."""
+    meta = {}
+    mf = path.with_name(path.name[:-len(".jsonl")] + ".meta.json")
+    try:
+        meta = json.loads(mf.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
+    m = TASK_REF.search(meta.get("description") or "")
+    if not m:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for i, line in zip(range(200), f):
+                    r = json.loads(line)
+                    if r.get("type") == "user":
+                        c = (r.get("message") or {}).get("content")
+                        text = c if isinstance(c, str) else " ".join(
+                            x.get("text", "") for x in (c or []) if isinstance(x, dict))
+                        m = TASK_REF.search(text)
+                        break
+        except (OSError, ValueError):
+            pass
+    return (m.group(0) if m else None), meta.get("agentType")
+
+
+def _stage_at(events, when):
+    """The stage a task was in at time `when` (ISO), from its events."""
+    stage, t = None, parse_t(when)
+    for ev in events:
+        if ev["ev"] in ("stage", "pause") and ev.get("stage"):
+            if parse_t(ev["t"]) > t:
+                break
+            stage = ev["stage"]
+    return stage
+
+
+def _record_agent(root, path, agent_type=None, tid=None):
+    """Record one agent run's tokens on its task. Returns the task id, or None if the run is not a task's.
+    Recording the same run again replaces its counts, so this can run as often as needed."""
+    path = pathlib.Path(path)
+    found, meta_type = _agent_task(path)
+    tid = tid or found
+    d = adlc_dir(root) / "tasks" / (tid or "-")
+    if not tid or not (d / "events.jsonl").exists() or not path.exists():
+        return None
+    counts, _, _, first = _scan_usage(path)
+    if not any(counts[k] for k in USAGE_KEYS):
+        return None
+    counts["usd"] = round(counts["usd"], 6)
+    run = path.name[:-len(".jsonl")].removeprefix("agent-")
+    events = read_events(d)
+    prev = [e for e in events if e["ev"] == "usage" and e.get("agent_id") == run]
+    if prev and all(prev[-1].get(k) == counts[k] for k in SUM_KEYS):
+        return tid  # already recorded
+    append_event(root, tid, {"ev": "usage", "agent_id": run, "agent": agent_type or meta_type,
+                             "stage": (prev[-1].get("stage") if prev else None)
+                             or (_stage_at(events, first) if first else None) or derive(root, tid)["stage"],
+                             "started": first, **counts})
+    return tid
+
+
+def _usage_file(root):
+    return adlc_dir(root) / "usage.json"
+
+
+def _record_session(root, path, sid=None):
+    """Add what a session's log gained since the last call to the project's session totals."""
+    path = pathlib.Path(path)
+    sid = sid or path.name[:-len(".jsonl")]
+    f = _usage_file(root)
+    with open(adlc_dir(root) / ".usage.lock", "w", encoding="utf-8") as lock:
+        _lock(lock)
+        data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"sessions": {}}
+        fresh = {**{k: 0 for k in SUM_KEYS}, "offset": 0, "last": None, "first": None}
+        e = data["sessions"].get(sid) or fresh
+        if path.stat().st_size < e["offset"] or "usd" not in e:  # rewritten, or counted before costs: recount
+            e = fresh
+        c, e["offset"], e["last"], first = _scan_usage(path, e["offset"], e["last"], sidechain=False)
+        for k in SUM_KEYS:
+            e[k] += c[k]
+        e["usd"] = round(e["usd"], 6)
+        e["first"] = e["first"] or first
+        e["updated"] = now()
+        data["sessions"][sid] = e
+        tmp = f.with_name("usage.json.tmp")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        _replace(tmp, f)
+    return e
+
+
+def _claude_logs(root):
+    """Where Claude Code keeps the logs of sessions run in this project."""
+    base = pathlib.Path(os.environ.get("CLAUDE_CONFIG_DIR", "~/.claude")).expanduser() / "projects"
+    return base / re.sub(r"[^A-Za-z0-9]", "-", str(root))
 
 
 # ---------- registry ----------
@@ -852,6 +1083,46 @@ def cmd_walkthrough(a):
     print("\n".join(digest))
 
 
+def cmd_usage_agent(a):
+    root = _janus_root(a.project)
+    tid = _record_agent(root, a.transcript, a.agent_type, a.id) if root else None
+    print(f"recorded on {tid}" if tid else "not a Janus task's agent; nothing recorded")
+
+
+def cmd_usage_session(a):
+    root = _janus_root(a.project)
+    if not root:
+        return print("not a Janus project; nothing recorded")
+    e = _record_session(root, a.transcript, a.session_id)
+    print(f"session: {_new(e):,} new tokens, {e['cache_read']:,} cache reads")
+
+
+def cmd_usage_import(a):
+    """Record token use from Claude Code's logs of this project: every agent run of a task, and every
+    session that ran adlc.py. Safe to run again: runs are replaced and sessions continue where they were."""
+    root = project_root(a.project)
+    load_config(root)
+    logs = _claude_logs(root)
+    if not logs.exists():
+        die(f"no Claude Code logs for this project in {logs}")
+    tasks, runs, sessions = set(), 0, 0
+    for main_log in sorted(logs.glob("*.jsonl")):
+        sid = main_log.name[:-len(".jsonl")]
+        if a.session and sid != a.session:
+            continue
+        for agent_log in sorted((logs / sid / "subagents").glob("agent-*.jsonl")):
+            tid = _record_agent(root, agent_log)
+            if tid:
+                tasks.add(tid)
+                runs += 1
+        with open(main_log, "rb") as f:
+            janus = b"adlc.py" in f.read()
+        if janus:
+            _record_session(root, main_log, sid)
+            sessions += 1
+    print(f"{runs} agent runs on {len(tasks)} tasks; {sessions} Janus sessions")
+
+
 def cmd_source_split(a):
     """GitHub write-back after an approved split: one sub-issue per subtask, linked to the parent issue."""
     root = project_root(a.project)
@@ -1077,6 +1348,19 @@ def main():
     s = sub.add_parser("walkthrough", help="write this loop's walkthrough.md (entries beside diffs); print a digest")
     s.add_argument("id")
     s.set_defaults(fn=cmd_walkthrough)
+
+    s = sub.add_parser("usage-agent", help="record a finished agent run's tokens on its task (SubagentStop hook)")
+    s.add_argument("--transcript", required=True, help="the agent's log (agent-*.jsonl)")
+    s.add_argument("--agent-type")
+    s.add_argument("--id", help="task id (default: from the agent's description or prompt)")
+    s.set_defaults(fn=cmd_usage_agent)
+    s = sub.add_parser("usage-session", help="add a session's new tokens to the project's totals (Stop hook)")
+    s.add_argument("--transcript", required=True, help="the session's log")
+    s.add_argument("--session-id")
+    s.set_defaults(fn=cmd_usage_session)
+    s = sub.add_parser("usage-import", help="record token use from Claude Code's logs of this project")
+    s.add_argument("--session", help="only this session id")
+    s.set_defaults(fn=cmd_usage_import)
 
     s = sub.add_parser("diff", help="show changes in the worktree; refreshes changes.diff in the task dir")
     s.add_argument("id")
