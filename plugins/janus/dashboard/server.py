@@ -261,7 +261,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_host() or (origin and origin not in (f"http://localhost:{port}", f"http://127.0.0.1:{port}")) \
                 or not secrets.compare_digest(self.headers.get("X-Janus-Token", ""), TOKEN):
             return reply(403, error="forbidden")
-        if urlparse(self.path).path != "/api/decide":
+        route = urlparse(self.path).path
+        if route not in ("/api/decide", "/api/hold", "/api/release"):
             return reply(404, error="not found")
         try:
             n = int(self.headers.get("Content-Length", "0"))
@@ -272,9 +273,12 @@ class Handler(BaseHTTPRequestHandler):
             return reply(400, error="expected a JSON body")
         project, tid, decision = q.get("project"), q.get("id", ""), q.get("decision")
         note, opened = str(q.get("note") or "").strip(), q.get("opened")
-        if project not in {p["path"] for p in registry()} or not TASK_ID.match(tid) \
-                or decision not in DASHBOARD_DECISIONS:
-            return reply(400, error="unknown project, task or decision")
+        if project not in {p["path"] for p in registry()} or not TASK_ID.match(tid):
+            return reply(400, error="unknown project or task")
+        if route != "/api/decide":
+            return self.hold(reply, route, project, tid, q, note)
+        if decision not in DASHBOARD_DECISIONS:
+            return reply(400, error="unknown decision")
         if decision == "revise" and not note:
             return reply(400, error="Say what should change: Revise needs feedback.")
         cmd = [sys.executable, str(ADLC), "--project", project, "decide", tid, decision,
@@ -286,10 +290,33 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(answers, list):
                 return reply(400, error="answers must be a list")
             cmd += ["--answers", json.dumps(answers)]  # adlc.py checks them against the gate's follow-ups
+        self.run_adlc(reply, cmd)
+
+    def hold(self, reply, route, project, tid, q, note):
+        """Hold a task (it depends on another task, or needs a test only a human can do), or release it."""
+        cmd = [sys.executable, str(ADLC), "--project", project]
+        if route == "/api/release":
+            cmd += ["release", tid, "--by", "dashboard"]
+        else:
+            kind, on = q.get("kind"), q.get("on") or ""
+            if kind == "task":
+                if not TASK_ID.match(on):
+                    return reply(400, error="Pick the task it waits on.")
+                cmd += ["hold", tid, "--on", on] + (["--reason", note] if note else [])
+            elif kind in ("human-test", "other"):
+                if not note:
+                    return reply(400, error="Say what to test." if kind == "human-test" else "Say why it is on hold.")
+                cmd += ["hold", tid, "--human-test" if kind == "human-test" else "--reason", note]
+            else:
+                return reply(400, error="unknown hold reason")
+            cmd += ["--by", "dashboard"]
+        self.run_adlc(reply, cmd)
+
+    def run_adlc(self, reply, cmd):
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
         except subprocess.TimeoutExpired:
-            return reply(500, error="recording the decision timed out")
+            return reply(500, error="recording it timed out")
         if r.returncode != 0:
             msg = (r.stderr or r.stdout).strip().removeprefix("adlc: ")
             # adlc.py writes for the session; after the ";" come instructions only the session can follow

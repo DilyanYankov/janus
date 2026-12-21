@@ -60,6 +60,7 @@ The dashboard's **Decide** button answers any open gate: Approve (Continue at li
 - **approve**: `answers` holds one entry per follow-up: an option's label, a list of labels for a `multi` question, the human's own words when `other` is true (e.g. finding ids to fix), or the recommended option when `recommended` is true (the human left it). `decide` already wrote them into the artifact. Name in the chat the follow-ups that took the recommended option, pass the note to the next agent, and go on from step 6.
 - **revise**, **abort**: as at step 6, with the note as the feedback.
 - **explain**: follow **Explain simpler** below. The gate stays open.
+- **hold**, **resume**: the human put the task on hold in the dashboard, or resumed it. See **On hold**.
 
 **`gate_answers: terminal`** (the default). Before asking each gate, run `ADLC wait <ids> --timeout 0` and pick up what it returns first: a gate answered in the dashboard is not asked again.
 
@@ -105,7 +106,7 @@ One session can drive several tasks: those named when it started, and any the hu
 3. **After each answer**, record it with `ADLC decide`, start that task's next step (step 1), and only then ask the next gate. An **Explain simpler** answer keeps its gate first: after the explanation, ask the same gate again, before the others.
 4. When no gate is open and every task's subagent is running, say which tasks are running and what each is doing, and wait for their reports.
 
-Present one task at a time: before each gate, show that task's id and title with its artifact, so answers never mix tasks. Revise and abort affect only that task. Pausing pauses only the tasks the human names; "pause everything" pauses each of them. When every task is done, aborted or paused, give a one-line summary per task and end.
+Present one task at a time: before each gate, show that task's id and title with its artifact, so answers never mix tasks. Revise and abort affect only that task. Pausing pauses only the tasks the human names; "pause everything" pauses each of them. A task on hold leaves the queue until the human resumes it (**On hold**). When every task is done, aborted, paused or on hold, give a one-line summary per task and end; with tasks on hold, keep a background `ADLC wait` running first, so that resuming one from the dashboard wakes the session.
 
 ## Stages
 
@@ -147,11 +148,29 @@ If any are to be fixed, return to Implement → Test with those finding IDs. The
 
 When the human asks to pause or stop for now while a stage is running, finish or cancel the current hand-off, run `ADLC pause <id> --reason "<their words>"`, tell them `/janus:run <id>` resumes it, and end. Closing the session pauses its working tasks automatically (a plugin hook). Tasks waiting at a gate stay "needs you".
 
+## On hold
+
+The human holds a task when it has to wait: it depends on another task, or needs a test only they can do. A held task gets no agent and no gate until they resume it. They hold and resume in the dashboard, or ask here:
+- "hold T-005 until T-003 is done": `ADLC hold T-005 --on T-003`; "T-005 needs me to test X": `ADLC hold T-005 --human-test "X"`; any other reason: `ADLC hold T-005 --reason "<their words>"`.
+- "resume T-005": `ADLC release T-005`, then continue it as below.
+
+While a task is on hold:
+- Start nothing for it. `ADLC stage`, `await` and `decide` refuse a held task; when one does, say so in one line and move on to the other tasks.
+- If its agent was already running, let it finish and keep its report, without recording it.
+- It leaves the gate queue. Keep driving the session's other tasks.
+
+When it is resumed (`release` from here, or `resume` from `ADLC wait`):
+- If `ADLC show <id>` says `awaiting-human`, its gate is open again: it rejoins the queue as it was.
+- Otherwise, if its agent finished during the hold, record that report now, as you would have. If not, re-run the current stage as in **Resume**.
+
+When the task it waits on finishes, the dashboard lists the held task under Needs you, ready to resume. It does not resume on its own: the human decides.
+
 ## Resume
 
 First run `ADLC wait <id> --timeout 0`: an answer given in the dashboard while no session was running is picked up as in **Answers from the dashboard**, and replaces the steps below. Otherwise `ADLC show <id>` gives `stage`, `status` and `gate`.
 - `awaiting-human`: re-present that stage's gate from step 2.
 - `working` or `paused`: re-run the current stage from its start. Its `ADLC stage` call restarts the clock.
+- `on-hold`: say why it is held (`hold` in `show`) and that resuming it is the human's call (**On hold**). Do not start it.
 - `split`: list its children and ask which to run.
 - `done` or `aborted`: report it and stop.
 

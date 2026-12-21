@@ -48,6 +48,8 @@ To resume a task, in any session, run `/janus:run T-002`. Each task gets its own
 
 A task is **Paused** when nobody is working on it: you closed its session mid-stage (a plugin hook pauses it), you said "pause", or it is a subtask from a split that has not been started. A paused task's clock stops. Tasks waiting at a gate stay **Needs you**.
 
+A task is **On hold** when it cannot go on until something else happens: another task has to finish first, or a person has to test something by hand. Put it on hold with **Put on hold** in an expanded task, or say "hold T-004 until T-002" or "hold T-004, needs a manual test on the phone". No agent works on a held task, and the session refuses to start one; an agent already running finishes, but its report waits. Time on hold is counted separately and stops the task's clock. When the other task is done, or for a manual test straight away, the held task appears in **Needs you** with **Resume**; nothing resumes on its own. Resume returns the task to where it was: an open gate opens again, and work that was under way picks up from its stage.
+
 ## GitHub issues
 
 With the GitHub source:
@@ -61,7 +63,7 @@ Nothing is written to GitHub before the gate that approved it.
 ## Dashboard
 
 - **Needs you:** tasks waiting on your decision, longest wait first, with the question being asked. **Decide** answers the gate right there: Approve (Continue at light gates), Explain simpler, Revise with feedback, or Abort (click twice). With Approve, the dialog asks the gate's follow-up questions (the plan's decisions, the analysis's open questions, which findings to fix), with the recommended option already picked, and puts the cursor on them. An expanded task and the documents drawer show the open gate with its answers as buttons.
-- **Pipeline:** one row per task with an 8-stage strip and its status: agent working, needs you, paused, done.
+- **Pipeline:** one row per task with an 8-stage strip and its status: agent working, needs you, paused, on hold, done.
 - **Metrics:** agent time vs time waiting on you per stage, implementation loops, test failures, revisions, review findings fixed, and tokens.
 - **Cost and tokens:** each task shows what its agents cost at Claude API list prices, in euros by default, with the tokens behind it: new tokens (input, cache writes and output) and cache reads, and a breakdown per stage. Each model call is priced in USD when it is recorded, from the model, the cache-write type (5 minutes or 1 hour), Haiku's long-prompt tier, fast mode and US-only routing; the dashboard converts it with the project's `currency` setting. On a Claude subscription you are not billed per token, so read it as what the same use would cost on the API. The session that runs `/janus:run` serves every task at once, so its cost is shown per project, next to the project's name, not on any one task. Hooks record usage as agents finish and as the session works; for tasks from before, run `python3 <plugin>/scripts/adlc.py usage-import` in the project, which reads Claude Code's logs (kept about 30 days) and can be run again safely. The price table is `PRICES` in `adlc.py`; costs already recorded keep the prices of the day they were recorded.
 - **Documents:** every artifact the agents wrote, in pipeline order, formatted, with chips for test results, review verdicts and severities, and a per-file diff viewer.
