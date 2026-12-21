@@ -37,7 +37,10 @@ In the repo you want to work on:
 1. Run `/janus:run`. On first use it asks where tasks come from: a local inbox folder (`.adlc/inbox/`, one `.md` file per task) or the repo's GitHub issues. It then shows a menu of open and in-flight tasks, each with a description and a preview.
 2. Run `/janus:dashboard` to open the live dashboard at http://localhost:4777.
 
-To resume a task, in any session, run `/janus:run T-002`. Run several tasks in parallel from separate Claude Code sessions: each task gets its own branch and git worktree.
+To resume a task, in any session, run `/janus:run T-002`. Each task gets its own branch and git worktree, so several can run in parallel:
+
+- **In one session:** `/janus:run T-002 T-003`, or say "also run T-004" mid-session. Agents for every task keep working while you answer. Gates queue up, longest wait first, and each question says how many more are waiting (`Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)`). `adlc.py gates` prints the queue.
+- **In separate sessions:** one task per session, each asking its own gates.
 
 **Explain simpler**, at every hard gate, retells the analysis, plan, review or PR in plain language, with a box-and-arrow picture: the parts a task touches (or its subtasks), what a plan or PR changes, or where review findings sit. It is saved as `<artifact>-explained.md`, and the dashboard draws the picture as a flowchart.
 
