@@ -177,17 +177,18 @@ def derive(root, tid):
         "children": [],
         "source": {},
         "stage": None,
-        "status": "new",          # working | awaiting-human | paused | done | split | aborted | blocked
-        "mode": None,             # work | wait | None (paused or final: the clock is stopped)
+        "status": "new",          # working | awaiting-human | paused | on-hold | done | split | aborted | blocked
+        "mode": None,             # work | wait | hold | None (paused or final: the clock is stopped)
         "since": None,            # start of the current interval (for live timers)
         "gate": None,             # open gate: {stage, kind, question, artifact, opened}
         "pending_decision": None, # a dashboard decision the session has not picked up yet (`wait`)
+        "hold": None,             # on hold: {kind: task|human-test|other, on, note, by, t, prev}; see `hold`
         "paused_at": None,
         "paused_reason": None,    # "session ended" | "not started" | the human's words
         "created_at": None,
         "updated_at": None,
         "finished_at": None,
-        "stages": {s: {"work": 0, "wait": 0, "visits": 0, "revisions": 0, "inherited": False}
+        "stages": {s: {"work": 0, "wait": 0, "hold": 0, "visits": 0, "revisions": 0, "inherited": False}
                    for s in STAGES},
         "test_runs": 0,
         "test_failures": 0,
@@ -268,6 +269,26 @@ def derive(root, tid):
                 st["status"], st["mode"], st["finished_at"] = "aborted", None, ev["t"]
             else:
                 st["status"], st["mode"] = "working", "work"
+        elif kind == "hold":
+            # the human holds the task: no agent works on it, it asks nothing, its clock counts hold time
+            st["hold"] = {"kind": ev.get("kind", "other"), "on": ev.get("on"), "note": ev.get("note", ""),
+                          "by": ev.get("by", "session"), "t": ev["t"],
+                          "prev": {"status": st["status"], "gate": st["gate"]}}
+            st["status"], st["mode"], st["gate"] = "on-hold", "hold", None
+            if ev.get("by") == "dashboard":
+                st["pending_decision"] = {"t": ev["t"], "stage": st["stage"], "decision": "hold",
+                                          "note": _hold_text(st["hold"]), "answers": []}
+        elif kind == "release":
+            prev = (st["hold"] or {}).get("prev") or {}
+            if prev.get("status") == "awaiting-human" and prev.get("gate"):
+                st["status"], st["mode"], st["gate"] = "awaiting-human", "wait", prev["gate"]  # the gate reopens
+            else:  # nobody is driving it now: like a paused task, a session resumes it
+                st["status"], st["mode"], st["gate"] = "paused", None, None
+                st["paused_at"], st["paused_reason"] = ev["t"], "released from hold"
+            st["hold"] = None
+            if ev.get("by") == "dashboard":
+                st["pending_decision"] = {"t": ev["t"], "stage": st["stage"], "decision": "resume",
+                                          "note": "", "answers": []}
         elif kind == "ack":
             st["pending_decision"] = None  # the session picked the dashboard decision up
         elif kind == "test":
@@ -306,6 +327,23 @@ def derive(root, tid):
             bs["usd"] += ev.get("usd", 0)
         tok["new"] = _new(tok)
         st["tokens"] = tok
+    return st
+
+
+def _hold_text(h):
+    if h["kind"] == "task":
+        return f"waiting on {h['on']}" + (f": {h['note']}" if h.get("note") else "")
+    if h["kind"] == "human-test":
+        return "needs a human test" + (f": {h['note']}" if h.get("note") else "")
+    return h.get("note") or "on hold"
+
+
+def _not_on_hold(root, tid, doing):
+    """Stop a command that would move a held task: the human holds it until they release it."""
+    st = derive(root, tid)
+    if st["status"] == "on-hold":
+        die(f"{tid} is on hold ({_hold_text(st['hold'])}); nothing recorded. Do not {doing} for it; "
+            f"it continues once the human releases it (Resume in the dashboard, or `release {tid}`).")
     return st
 
 
@@ -723,6 +761,7 @@ def cmd_create(a):
 def cmd_stage(a):
     root = project_root(a.project)
     task_dir(root, a.id)
+    _not_on_hold(root, a.id, "start a stage or an agent")
     append_event(root, a.id, {"ev": "stage", "stage": a.stage})
     print(f"{a.id} -> {a.stage}")
 
@@ -775,6 +814,7 @@ def _load_followups(path):
 def cmd_await(a):
     root = project_root(a.project)
     d = task_dir(root, a.id)
+    _not_on_hold(root, a.id, "open a gate")
     ev = {"ev": "await", "gate": a.gate, "question": a.question or ""}
     if a.followups:
         ev["followups"] = _load_followups(a.followups)
@@ -828,7 +868,7 @@ def cmd_decide(a):
     # so the first answer wins and the second is refused.
     with open(d / ".decide.lock", "w", encoding="utf-8") as lock:
         _lock(lock)
-        st = derive(root, a.id)
+        st = _not_on_hold(root, a.id, "record an answer")
         gate = st["gate"]
         if st["status"] != "awaiting-human" or not gate:
             last = st["decisions"][-1] if st["decisions"] else None
@@ -918,6 +958,8 @@ def cmd_set(a):
 def cmd_status(a):
     root = project_root(a.project)
     task_dir(root, a.id)
+    if a.status != "aborted":
+        _not_on_hold(root, a.id, "change its status")
     append_event(root, a.id, {"ev": "status", "status": a.status, "note": a.note or ""})
     print(f"{a.id} status: {a.status}")
     # roll up: a split parent is done once every child is done or aborted
@@ -928,6 +970,39 @@ def cmd_status(a):
         if pst["status"] == "split" and all(k in ("done", "aborted") for k in kids):
             append_event(root, parent, {"ev": "status", "status": "done", "note": "all subtasks finished"})
             print(f"{parent} status: done (all subtasks finished)")
+
+
+def cmd_hold(a):
+    """Hold a task: it depends on another task, needs a test only a human can do, or waits for another
+    reason. Agents and gates stop for it until `release`."""
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    st = derive(root, a.id)
+    if st["status"] in FINAL_STATUSES or st["status"] == "on-hold":
+        die(f"{a.id} is {st['status']}; not held")
+    kind = "task" if a.on else "human-test" if a.human_test is not None else "other"
+    note = (a.human_test if kind == "human-test" else a.reason) or ""
+    if a.on:
+        if a.on == a.id:
+            die("a task cannot wait on itself")
+        if not (adlc_dir(root) / "tasks" / a.on / "events.jsonl").exists():
+            die(f"unknown task {a.on} in {root}")
+    elif not note:
+        die("say why: --on <task>, --human-test <what to test>, or --reason <why>")
+    append_event(root, a.id, {"ev": "hold", "kind": kind, "on": a.on, "note": note, "by": a.by})
+    after = "; its agent may finish, but nothing more starts" if st["status"] == "working" else ""
+    print(f"{a.id} on hold: {_hold_text({'kind': kind, 'on': a.on, 'note': note})}{after}")
+
+
+def cmd_release(a):
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    if derive(root, a.id)["status"] != "on-hold":
+        die(f"{a.id} is not on hold")
+    append_event(root, a.id, {"ev": "release", "by": a.by})
+    st = derive(root, a.id)
+    print(f"{a.id} released: " + ("its gate is open again" if st["status"] == "awaiting-human"
+                                   else f"resume it (re-run {st['stage']} from its start)"))
 
 
 def cmd_config_set(a):
@@ -1290,6 +1365,19 @@ def main():
     s.add_argument("id")
     s.add_argument("stage", choices=STAGES)
     s.set_defaults(fn=cmd_stage)
+
+    s = sub.add_parser("hold", help="hold a task: no agent or gate until `release` (depends on a task, needs a human test)")
+    s.add_argument("id")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--on", help="the task it waits on")
+    g.add_argument("--human-test", help="what the human has to test")
+    s.add_argument("--reason", help="why, when it is neither (or more about the task it waits on)")
+    s.add_argument("--by", choices=["session", "dashboard"], default="session")
+    s.set_defaults(fn=cmd_hold)
+    s = sub.add_parser("release", help="end a hold: a held gate opens again; other work resumes like a pause")
+    s.add_argument("id")
+    s.add_argument("--by", choices=["session", "dashboard"], default="session")
+    s.set_defaults(fn=cmd_release)
 
     s = sub.add_parser("pause", help="pause a working task (stops its clock); `stage` resumes it")
     s.add_argument("id")
