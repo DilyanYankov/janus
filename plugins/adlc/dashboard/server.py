@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""ADLC dashboard: a local, read-only view of every registered project's tasks.
+
+Serves index.html plus these endpoints, on 127.0.0.1 only:
+  /api/state                               all projects and their task states
+  /api/events                              Server-Sent Events: "change" whenever any task file changes
+  /api/artifact?project=<path>&id=<T-001>&name=<plan.md>   one task artifact (text)
+"""
+import argparse
+import json
+import os
+import pathlib
+import re
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+HERE = pathlib.Path(__file__).resolve().parent
+HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
+ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "test-report.md",
+             "review.md", "pr.md", "closeout.md", "changes.diff", "plan-explained.md", "review-explained.md"}
+TASK_ID = re.compile(r"^T-\d+$")
+# pipeline order and the label each artifact gets in the viewer
+DOC_ORDER = ["task.md", "analysis.md", "plan.md", "plan-explained.md", "impl-report.md", "changes.diff",
+             "test-report.md", "review.md", "review-explained.md", "pr.md", "closeout.md"]
+DOC_LABELS = {"task.md": "Task", "analysis.md": "Analysis", "plan.md": "Plan", "plan-explained.md": "Plan, simply",
+              "impl-report.md": "Implementation", "changes.diff": "Changes", "test-report.md": "Tests",
+              "review.md": "Review", "review-explained.md": "Review, simply", "pr.md": "Pull request",
+              "closeout.md": "Close-out"}
+M = re.M
+
+
+def _frontmatter(text):
+    m = re.match(r"^---\n(.*?)\n---\n", text, re.S)
+    return dict(re.findall(r"^(\w+):\s*(.+)$", m.group(1), M)) if m else {}
+
+
+def doc_summary(name, text):
+    """One short line (+ tone: good | bad | warn | neutral) describing an artifact, for chips."""
+    try:
+        if name == "analysis.md":
+            fm = _frontmatter(text)
+            acs = len(re.findall(r"^\s*- \[[ xX]\] AC\d", text, M))
+            bits = [fm.get("type"), fm.get("size") and f"size {fm['size']}",
+                    "split" if fm.get("split") == "yes" else None, f"{acs} AC" if acs else None]
+            return " · ".join(b for b in bits if b), "warn" if fm.get("clarity") == "gaps" else "neutral"
+        if name == "plan.md":
+            tcs = len(set(re.findall(r"^\|\s*(TC\d+)\s*\|", text, M)))
+            dec = len(set(re.findall(r"\*\*D(\d+)\.", text)))
+            return " · ".join(b for b in [f"{tcs} test cases" if tcs else None,
+                                          f"{dec} decisions" if dec else None] if b), "neutral"
+        if name == "impl-report.md":
+            loops = len(re.findall(r"^## Loop", text, M))
+            return f"{loops} loop{'s' if loops != 1 else ''}" if loops else "", "neutral"
+        if name == "changes.diff":
+            files = len(re.findall(r"^diff --git ", text, M))
+            add = len(re.findall(r"^\+(?!\+\+ )", text, M))
+            rem = len(re.findall(r"^-(?!-- )", text, M))
+            return f"{files} files · +{add} −{rem}", "neutral"
+        if name == "test-report.md":
+            r = re.search(r"^RESULT:\s*(PASS|FAIL)", text, M)
+            c = re.search(r"(\d+) passed, (\d+) failed", text)
+            if not r:
+                return "", "neutral"
+            total = f" {c.group(1)}/{int(c.group(1)) + int(c.group(2))}" if c else ""
+            return f"{r.group(1)}{total}", "good" if r.group(1) == "PASS" else "bad"
+        if name == "review.md":
+            verdicts = re.findall(r"^Verdict:\s*(.+?)\s*$", text, M)
+            sev = {}
+            for fid, sv in re.findall(r"^\|\s*(F\d+)\s*\|\s*(blocker|major|minor|nit)\s*\|", text, M | re.I):
+                sev[fid] = sv.lower()  # later rounds restate a finding; the last mention wins
+            counts = [f"{n} {k}" for k in ("blocker", "major", "minor", "nit")
+                      if (n := sum(1 for v in sev.values() if v == k))]
+            v = verdicts[-1] if verdicts else ""
+            tone = "good" if v.startswith("ship") else "bad" if v.startswith("rework") else "warn" if v else "neutral"
+            return " · ".join(b for b in [v, ", ".join(counts)] if b), tone
+        if name == "task.md":
+            m = re.search(r"/issues/(\d+)", text)
+            return f"issue #{m.group(1)}" if m else "", "neutral"
+        if name == "closeout.md":
+            m = re.search(r"/pull/(\d+)", text)
+            return f"PR #{m.group(1)}" if m else "", "good"
+        if name == "pr.md":
+            return _frontmatter(text).get("title", "")[:60], "neutral"
+    except Exception:
+        pass
+    return "", "neutral"
+
+
+
+def registry():
+    f = HOME / "registry.json"
+    return json.loads(f.read_text()).get("projects", []) if f.exists() else []
+
+
+POLL_S = 0.25        # how often the event stream checks for file changes
+HEARTBEAT_S = 15     # keeps idle connections from being dropped by the browser
+
+
+def fingerprint():
+    """Cheap signature of everything the dashboard shows: name, mtime and size of every task file.
+    Only stats files, so checking it several times a second costs next to nothing."""
+    sig = []
+    reg = HOME / "registry.json"
+    if reg.exists():
+        sig.append(reg.stat().st_mtime_ns)
+    for p in registry():
+        tdir = os.path.join(p["path"], ".adlc", "tasks")
+        try:
+            for task in os.scandir(tdir):
+                if task.is_dir():
+                    for f in os.scandir(task.path):
+                        st = f.stat()
+                        sig.append((f.path, st.st_mtime_ns, st.st_size))
+        except OSError:
+            continue
+    return hash(tuple(sig))
+
+
+def state():
+    projects = []
+    for p in registry():
+        root = pathlib.Path(p["path"])
+        tasks = []
+        tdir = root / ".adlc" / "tasks"
+        if tdir.exists():
+            for d in sorted(tdir.iterdir()):
+                f = d / "state.json"
+                if f.exists():
+                    try:
+                        st = json.loads(f.read_text())
+                    except json.JSONDecodeError:
+                        continue  # mid-write; next poll picks it up
+                    docs = []
+                    for a in DOC_ORDER:
+                        f = d / a
+                        if f.exists():
+                            summary, tone = doc_summary(a, f.read_text(errors="replace"))
+                            docs.append({"name": a, "label": DOC_LABELS[a], "summary": summary, "tone": tone,
+                                         "mtime": f.stat().st_mtime})
+                    st["artifacts"] = [x["name"] for x in docs]
+                    st["docs"] = docs
+                    tasks.append(st)
+        projects.append({"name": p.get("name", root.name), "path": str(root),
+                         "missing": not root.exists(), "tasks": tasks})
+    return {"projects": projects}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send(self, code, body, ctype):
+        data = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def stream_changes(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        last, beat = None, time.monotonic()
+        try:
+            while True:
+                fp = fingerprint()
+                if fp != last:
+                    self.wfile.write(b"event: change\ndata: {}\n\n")
+                    self.wfile.flush()
+                    last, beat = fp, time.monotonic()
+                elif time.monotonic() - beat > HEARTBEAT_S:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    beat = time.monotonic()
+                time.sleep(POLL_S)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            return  # the page closed or reloaded
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        if u.path in ("/", "/index.html"):
+            return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if u.path == "/api/events":
+            return self.stream_changes()
+        if u.path == "/api/state":
+            return self.send(200, json.dumps(state()), "application/json")
+        if u.path == "/api/artifact":
+            q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            known = {p["path"] for p in registry()}
+            if q.get("project") not in known or not TASK_ID.match(q.get("id", "")) \
+                    or q.get("name") not in ARTIFACTS:
+                return self.send(404, "not found", "text/plain")
+            f = pathlib.Path(q["project"]) / ".adlc" / "tasks" / q["id"] / q["name"]
+            if not f.exists():
+                return self.send(404, "not found", "text/plain")
+            return self.send(200, f.read_text(), "text/plain; charset=utf-8")
+        self.send(404, "not found", "text/plain")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--port", type=int, default=4777)
+    a = ap.parse_args()
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+        srv.daemon_threads = True  # open event streams must not keep the server from exiting
+    except OSError as e:
+        print(f"port {a.port} unavailable ({e}); is the dashboard already running?", file=sys.stderr)
+        sys.exit(2)
+    print(f"ADLC dashboard on http://localhost:{a.port}", flush=True)
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

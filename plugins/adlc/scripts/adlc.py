@@ -1,0 +1,856 @@
+#!/usr/bin/env python3
+"""adlc: state and metrics CLI for the AI Development Life Cycle plugin.
+
+The only writer of .adlc/ state. Each task's events.jsonl is the source of
+truth; state.json is derived from it after every write, so metrics (time per
+stage, human wait time, loops, revisions) can never drift from what happened.
+
+Layout inside a project:
+  .adlc/config.json            project settings
+  .adlc/inbox/                 local task source (default)
+  .adlc/tasks/<ID>/task.md     normalized task
+  .adlc/tasks/<ID>/events.jsonl
+  .adlc/tasks/<ID>/state.json  derived, read by the dashboard
+Global:
+  ~/.adlc/registry.json        projects the dashboard watches
+"""
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+STAGES = ["intake", "analysis", "plan", "implement", "test", "review", "pr", "closeout"]
+DECISIONS = ["approve", "edit", "revise", "abort", "explain"]  # explain: re-explained, gate stays open
+FINAL_STATUSES = ["done", "split", "aborted"]
+HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
+
+DEFAULT_CONFIG = {
+    "task_source": {"type": "local", "path": ".adlc/inbox"},
+    "base_branch": "main",
+    "branch_prefix": "adlc/",
+    "worktree_root": "",            # empty = <ADLC_HOME>/worktrees
+    "test_command": "",
+    "max_test_loops": 3,
+    "max_review_rounds": 2,
+    "gates": {
+        "intake": "light",
+        "analysis": "hard",
+        "plan": "hard",
+        "implement": "summary",
+        "test": "escalate",
+        "review": "hard",
+        "pr": "hard",
+        "closeout": "light",
+    },
+}
+
+
+# ---------- helpers ----------
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def parse_t(s):
+    return dt.datetime.fromisoformat(s)
+
+
+def die(msg, code=1):
+    print(f"adlc: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def git(*args, cwd=None, check=True, env=None):
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True,
+                       env={**os.environ, **env} if env else None)
+    if check and r.returncode != 0:
+        die(f"git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def gh(*args, cwd=None):
+    r = subprocess.run(["gh", *args], cwd=cwd, capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f"gh {' '.join(args[:3])} failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def gh_repo(root, cfg):
+    """owner/name of the GitHub task source: config task_source.repo, else the origin remote."""
+    return cfg["task_source"].get("repo") or gh("repo", "view", "--json", "nameWithOwner",
+                                                 "--jq", ".nameWithOwner", cwd=root)
+
+
+LABEL_TYPES = {"bug": "bug", "enhancement": "feature", "feature": "feature", "refactor": "refactor",
+               "documentation": "docs", "docs": "docs", "chore": "chore", "spike": "spike"}
+
+
+def project_root(explicit=None):
+    p = pathlib.Path(explicit).expanduser().resolve() if explicit else pathlib.Path.cwd().resolve()
+    for d in [p, *p.parents]:
+        if (d / ".adlc" / "config.json").exists():
+            return d
+    top = git("rev-parse", "--show-toplevel", cwd=p, check=False)
+    return pathlib.Path(top) if top else p
+
+
+def adlc_dir(root):
+    return root / ".adlc"
+
+
+def load_config(root):
+    f = adlc_dir(root) / "config.json"
+    if not f.exists():
+        die(f"no .adlc/config.json in {root}; run `adlc.py init` first")
+    cfg = json.loads(f.read_text())
+    merged = json.loads(json.dumps(DEFAULT_CONFIG))
+    for k, v in cfg.items():
+        if isinstance(v, dict) and isinstance(merged.get(k), dict):
+            merged[k].update(v)
+        else:
+            merged[k] = v
+    return merged
+
+
+def task_dir(root, tid):
+    d = adlc_dir(root) / "tasks" / tid
+    if not d.exists():
+        die(f"unknown task {tid} in {root}")
+    return d
+
+
+def slugify(s, n=40):
+    s = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+    return s[:n].rstrip("-") or "task"
+
+
+def next_id(root):
+    tdir = adlc_dir(root) / "tasks"
+    nums = [int(m.group(1)) for p in tdir.glob("T-*") if (m := re.match(r"T-(\d+)$", p.name))]
+    return f"T-{(max(nums) + 1 if nums else 1):03d}"
+
+
+def append_event(root, tid, ev):
+    ev = {"t": now(), **ev}
+    d = adlc_dir(root) / "tasks" / tid
+    with open(d / "events.jsonl", "a") as f:
+        f.write(json.dumps(ev) + "\n")
+    rebuild(root, tid)
+    return ev
+
+
+def read_events(d):
+    f = d / "events.jsonl"
+    if not f.exists():
+        return []
+    return [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
+
+
+# ---------- derivation ----------
+
+def derive(root, tid):
+    d = adlc_dir(root) / "tasks" / tid
+    events = read_events(d)
+    st = {
+        "id": tid,
+        "project": root.name,
+        "project_path": str(root),
+        "title": "",
+        "type": None,
+        "parent": None,
+        "children": [],
+        "source": {},
+        "stage": None,
+        "status": "new",          # working | awaiting-human | paused | done | split | aborted | blocked
+        "mode": None,             # work | wait | None (paused or final: the clock is stopped)
+        "since": None,            # start of the current interval (for live timers)
+        "gate": None,             # open gate: {stage, kind, question}
+        "paused_at": None,
+        "paused_reason": None,    # "session ended" | "not started" | the human's words
+        "created_at": None,
+        "updated_at": None,
+        "finished_at": None,
+        "stages": {s: {"work": 0, "wait": 0, "visits": 0, "revisions": 0, "inherited": False}
+                   for s in STAGES},
+        "test_runs": 0,
+        "test_failures": 0,
+        "impl_loops": 0,
+        "decisions": [],
+        "metrics": {},
+        "summary": "",
+        "branch": None,
+        "worktree": None,
+        "base_sha": None,
+        "pr_url": None,
+    }
+    last_t = None
+
+    def close_interval(t):
+        if last_t and st["stage"] and st["mode"]:
+            secs = max(0, int((t - last_t).total_seconds()))
+            st["stages"][st["stage"]][st["mode"]] += secs
+
+    for ev in events:
+        t = parse_t(ev["t"])
+        close_interval(t)
+        kind = ev["ev"]
+        if kind == "created":
+            st["title"] = ev.get("title", "")
+            st["parent"] = ev.get("parent")
+            st["source"] = ev.get("source", {})
+            st["type"] = ev.get("type")
+            st["created_at"] = ev["t"]
+            for s in ev.get("inherited", []):
+                st["stages"][s]["inherited"] = True
+        elif kind == "stage":
+            s = ev["stage"]
+            # re-entering the stage a task was paused in continues that visit; it is not a new loop
+            resumed = st["status"] == "paused" and st["stage"] == s and st["stages"][s]["visits"] > 0
+            st["stage"] = s
+            if not resumed:
+                st["stages"][s]["visits"] += 1
+                if s == "implement":
+                    st["impl_loops"] += 1
+            st["status"], st["mode"], st["gate"] = "working", "work", None
+            st["paused_at"] = st["paused_reason"] = None
+        elif kind == "pause":
+            # stops the clock; re-entering a stage (`stage` event) resumes it
+            if ev.get("stage"):
+                st["stage"] = ev["stage"]  # a queued subtask: positioned, not yet visited
+            st["status"], st["mode"], st["gate"] = "paused", None, None
+            st["paused_at"], st["paused_reason"] = ev["t"], ev.get("reason", "")
+        elif kind == "await":
+            st["status"], st["mode"] = "awaiting-human", "wait"
+            st["gate"] = {"stage": st["stage"], "kind": ev.get("gate"), "question": ev.get("question", ""),
+                          "artifact": ev.get("artifact"), "artifact_sha": ev.get("artifact_sha")}
+        elif kind == "decision":
+            dec = ev["decision"]
+            st["decisions"].append({"t": ev["t"], "stage": st["stage"], "decision": dec,
+                                    "note": ev.get("note", "")})
+            if dec == "explain":
+                st["stages"][st["stage"]]["explanations"] = st["stages"][st["stage"]].get("explanations", 0) + 1
+                last_t = t
+                st["updated_at"] = ev["t"]
+                continue  # the gate stays open and the wait clock keeps running
+            if dec == "revise" and st["stage"]:
+                st["stages"][st["stage"]]["revisions"] += 1
+            st["gate"] = None
+            if dec == "abort":
+                st["status"], st["mode"], st["finished_at"] = "aborted", None, ev["t"]
+            else:
+                st["status"], st["mode"] = "working", "work"
+        elif kind == "test":
+            st["test_runs"] += 1
+            if ev["result"] == "fail":
+                st["test_failures"] += 1
+        elif kind == "set":
+            k, v = ev["key"], ev["value"]
+            if k.startswith("metrics."):
+                st["metrics"][k[len("metrics."):]] = v
+            else:
+                st[k] = v
+        elif kind == "child":
+            st["children"].append(ev["id"])
+        elif kind == "status":
+            s = ev["status"]
+            st["status"] = s
+            st["gate"] = None
+            if s in FINAL_STATUSES:
+                st["mode"], st["finished_at"] = None, ev["t"]
+            elif s == "blocked":
+                st["mode"] = "wait"
+        last_t = t
+        st["updated_at"] = ev["t"]
+    st["since"] = st["updated_at"] if st["mode"] else None
+    return st
+
+
+def rebuild(root, tid):
+    st = derive(root, tid)
+    d = adlc_dir(root) / "tasks" / tid
+    tmp = d / "state.json.tmp"
+    tmp.write_text(json.dumps(st, indent=2))
+    tmp.replace(d / "state.json")
+    return st
+
+
+def all_states(root):
+    tdir = adlc_dir(root) / "tasks"
+    if not tdir.exists():
+        return []
+    return [derive(root, p.name) for p in sorted(tdir.iterdir()) if (p / "events.jsonl").exists()]
+
+
+# ---------- registry ----------
+
+def load_registry():
+    f = HOME / "registry.json"
+    return json.loads(f.read_text()) if f.exists() else {"projects": []}
+
+
+def register(root):
+    HOME.mkdir(parents=True, exist_ok=True)
+    reg = load_registry()
+    if str(root) not in [p["path"] for p in reg["projects"]]:
+        reg["projects"].append({"path": str(root), "name": root.name, "added_at": now()})
+        (HOME / "registry.json").write_text(json.dumps(reg, indent=2))
+
+
+# ---------- commands ----------
+
+def cmd_init(a):
+    root = project_root(a.project)
+    ad = adlc_dir(root)
+    (ad / "tasks").mkdir(parents=True, exist_ok=True)
+    cfgf = ad / "config.json"
+    existed = cfgf.exists()
+    cfg = json.loads(json.dumps(DEFAULT_CONFIG))
+    if existed:
+        for k, v in json.loads(cfgf.read_text()).items():
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+    if a.base_branch:
+        cfg["base_branch"] = a.base_branch
+    elif not existed:
+        head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD", cwd=root, check=False)
+        if head:
+            cfg["base_branch"] = head.split("/", 1)[-1]
+    if a.test_command is not None:
+        cfg["test_command"] = a.test_command
+    if a.source_path:
+        cfg.setdefault("task_source", {})["path"] = a.source_path
+    if a.source:
+        cfg["task_source"]["type"] = a.source
+    if a.repo:
+        cfg["task_source"]["repo"] = a.repo
+    cfgf.write_text(json.dumps(cfg, indent=2) + "\n")
+    src = root / cfg["task_source"]["path"]
+    if cfg["task_source"]["type"] == "local":
+        src.mkdir(parents=True, exist_ok=True)
+    # keep .adlc/ out of commits without touching the tracked .gitignore
+    gitdir = git("rev-parse", "--git-common-dir", cwd=root, check=False)
+    if gitdir:
+        excl = (root / gitdir / "info" / "exclude").resolve()
+        excl.parent.mkdir(parents=True, exist_ok=True)
+        text = excl.read_text() if excl.exists() else ""
+        if ".adlc/" not in text.split():
+            excl.write_text(text.rstrip("\n") + ("\n" if text else "") + ".adlc/\n")
+    register(root)
+    print(json.dumps({"project": str(root), "config": str(cfgf), "source": cfg["task_source"],
+                      "registry": str(HOME / "registry.json")}, indent=2))
+
+
+def cmd_config(a):
+    root = project_root(a.project)
+    print(json.dumps(load_config(root), indent=2))
+
+
+def _imported_refs(root, stype="local"):
+    return {str(s["source"].get("ref")) for s in all_states(root) if s["source"].get("type") == stype}
+
+
+def _title_of(text, fallback):
+    for line in text.splitlines():
+        line = line.strip()
+        if line:
+            return re.sub(r"^#+\s*", "", line)[:120]
+    return fallback
+
+
+BODY_EXCERPT = 1500  # enough for a menu summary and preview, without flooding the context
+
+
+def _excerpt(text):
+    text = (text or "").strip()
+    return text if len(text) <= BODY_EXCERPT else text[:BODY_EXCERPT].rstrip() + " …"
+
+
+def cmd_intake_list(a):
+    root = project_root(a.project)
+    cfg = load_config(root)
+    if cfg["task_source"]["type"] == "github":
+        done = _imported_refs(root, "github")
+        issues = json.loads(gh("issue", "list", "-R", gh_repo(root, cfg), "--state", "open", "--limit", "100",
+                               "--json", "number,title,labels,url,body", cwd=root))
+        out = [{"ref": str(i["number"]), "title": i["title"], "labels": [l["name"] for l in i["labels"]],
+                "url": i["url"], "body": _excerpt(i["body"])} for i in sorted(issues, key=lambda i: i["number"])
+               if str(i["number"]) not in done]
+        print(json.dumps(out, indent=2))
+        return
+    src = root / cfg["task_source"]["path"]
+    done = _imported_refs(root)
+    out = []
+    for f in sorted(src.glob("*")):
+        if f.is_file() and f.suffix in (".md", ".txt") and str(f.relative_to(root)) not in done:
+            text = f.read_text()
+            title = _title_of(text, f.stem)
+            body = "\n".join(text.strip().splitlines()[1:])  # everything after the title line
+            rel = str(f.relative_to(root))
+            out.append({"ref": rel, "file": rel, "title": title, "body": _excerpt(body)})
+    print(json.dumps(out, indent=2))
+
+
+def _create(root, title, body, source, parent=None, ttype=None, inherited=()):
+    tid = next_id(root)
+    d = adlc_dir(root) / "tasks" / tid
+    d.mkdir(parents=True)
+    front = [f"id: {tid}", f"title: {json.dumps(title)}", f"source: {source.get('type', 'local')}"]
+    if source.get("ref"):
+        front.append(f"source_ref: {source['ref']}")
+    if parent:
+        front.append(f"parent: {parent}")
+    (d / "task.md").write_text("---\n" + "\n".join(front) + "\n---\n\n" + body.strip() + "\n")
+    append_event(root, tid, {"ev": "created", "title": title, "source": source, "parent": parent,
+                             "type": ttype, "inherited": list(inherited)})
+    if parent:
+        append_event(root, parent, {"ev": "child", "id": tid})
+    return tid, d
+
+
+def _import_github(root, cfg, ref):
+    n = ref.lstrip("#")
+    if n in _imported_refs(root, "github"):
+        die(f"issue #{n} is already imported")
+    repo = gh_repo(root, cfg)
+    i = json.loads(gh("issue", "view", n, "-R", repo, "--json", "number,title,body,labels,url", cwd=root))
+    labels = [l["name"] for l in i["labels"]]
+    ttype = next((LABEL_TYPES[l] for l in labels if l in LABEL_TYPES), None)
+    body = f"# {i['title']}\n\nIssue: {i['url']}" + (f" · Labels: {', '.join(labels)}" if labels else "") \
+        + "\n\n" + (i["body"] or "")
+    tid, d = _create(root, i["title"], body, {"type": "github", "ref": str(i["number"]), "url": i["url"],
+                                              "repo": repo}, ttype=ttype)
+    append_event(root, tid, {"ev": "stage", "stage": "intake"})
+    print(json.dumps({"id": tid, "dir": str(d), "issue": i["url"]}))
+
+
+def cmd_intake_import(a):
+    root = project_root(a.project)
+    cfg = load_config(root)
+    if cfg["task_source"]["type"] == "github":
+        return _import_github(root, cfg, a.file)
+    f = (root / a.file).resolve()
+    if not f.exists():
+        die(f"no such file {a.file}")
+    rel = str(f.relative_to(root))
+    if rel in _imported_refs(root):
+        die(f"{rel} is already imported")
+    text = f.read_text()
+    tid, d = _create(root, _title_of(text, f.stem), text, {"type": "local", "ref": rel})
+    append_event(root, tid, {"ev": "stage", "stage": "intake"})
+    print(json.dumps({"id": tid, "dir": str(d)}))
+
+
+def cmd_create(a):
+    root = project_root(a.project)
+    body = pathlib.Path(a.body_file).read_text() if a.body_file else ""
+    source = {"type": a.source_type or ("subtask" if a.parent else "manual")}
+    if a.source_ref:
+        source["ref"] = a.source_ref
+    inherited = STAGES[:STAGES.index(a.start_stage)] if a.start_stage else []
+    tid, d = _create(root, a.title, body, source, a.parent, a.type, inherited)
+    if a.parent:
+        # queued until someone runs it; `ADLC stage <id> <stage>` starts it
+        append_event(root, tid, {"ev": "pause", "stage": a.start_stage or "intake", "reason": "not started"})
+    else:
+        append_event(root, tid, {"ev": "stage", "stage": a.start_stage or "intake"})
+    print(json.dumps({"id": tid, "dir": str(d)}))
+
+
+def cmd_stage(a):
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    append_event(root, a.id, {"ev": "stage", "stage": a.stage})
+    print(f"{a.id} -> {a.stage}")
+
+
+def cmd_pause(a):
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    status = derive(root, a.id)["status"]
+    if status != "working":
+        # only a task an agent is actively on can pause; a gate keeps waiting on the human
+        print(f"{a.id} is {status}; not paused")
+        return
+    append_event(root, a.id, {"ev": "pause", "reason": a.reason or ""})
+    print(f"{a.id} paused")
+
+
+def _hash(f):
+    return hashlib.sha256(f.read_bytes()).hexdigest() if f.exists() else None
+
+
+def cmd_await(a):
+    root = project_root(a.project)
+    d = task_dir(root, a.id)
+    ev = {"ev": "await", "gate": a.gate, "question": a.question or ""}
+    if a.artifact:
+        # fingerprint what the human is shown, so approve can tell whether they edited it
+        ev["artifact"], ev["artifact_sha"] = a.artifact, _hash(d / a.artifact)
+    append_event(root, a.id, ev)
+    print(f"{a.id} awaiting human ({a.gate})")
+
+
+def cmd_decide(a):
+    root = project_root(a.project)
+    d = task_dir(root, a.id)
+    decision, note = a.decision, a.note or ""
+    gate = derive(root, a.id)["gate"] or {}
+    if decision == "approve" and gate.get("artifact") and _hash(d / gate["artifact"]) != gate.get("artifact_sha"):
+        decision = "edit"  # approved after the human changed the artifact
+    append_event(root, a.id, {"ev": "decision", "decision": decision, "note": note})
+    if decision == "edit":
+        print(f"{a.id} decision: edit ({gate['artifact']} was changed by the human; re-read it before going on)")
+    else:
+        print(f"{a.id} decision: {decision}")
+
+
+def cmd_test(a):
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    append_event(root, a.id, {"ev": "test", "result": a.result, "note": a.note or ""})
+    st = derive(root, a.id)
+    cfg = load_config(root)
+    print(json.dumps({"result": a.result, "test_failures": st["test_failures"],
+                      "impl_loops": st["impl_loops"], "max_test_loops": cfg["max_test_loops"]}))
+
+
+def cmd_set(a):
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    try:
+        value = json.loads(a.value)
+    except json.JSONDecodeError:
+        value = a.value
+    append_event(root, a.id, {"ev": "set", "key": a.key, "value": value})
+    print(f"{a.id} {a.key} = {json.dumps(value)}")
+
+
+def cmd_status(a):
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    append_event(root, a.id, {"ev": "status", "status": a.status, "note": a.note or ""})
+    print(f"{a.id} status: {a.status}")
+    # roll up: a split parent is done once every child is done or aborted
+    parent = derive(root, a.id)["parent"]
+    if parent and a.status in ("done", "aborted"):
+        pst = derive(root, parent)
+        kids = [derive(root, c)["status"] for c in pst["children"]]
+        if pst["status"] == "split" and all(k in ("done", "aborted") for k in kids):
+            append_event(root, parent, {"ev": "status", "status": "done", "note": "all subtasks finished"})
+            print(f"{parent} status: done (all subtasks finished)")
+
+
+def cmd_config_set(a):
+    root = project_root(a.project)
+    f = adlc_dir(root) / "config.json"
+    cfg = json.loads(f.read_text())
+    try:
+        value = json.loads(a.value)
+    except json.JSONDecodeError:
+        value = a.value
+    node = cfg
+    *path, last = a.key.split(".")
+    for k in path:
+        node = node.setdefault(k, {})
+    node[last] = value
+    f.write_text(json.dumps(cfg, indent=2) + "\n")
+    print(f"config {a.key} = {json.dumps(value)}")
+
+
+def cmd_worktree(a):
+    root = project_root(a.project)
+    d = task_dir(root, a.id)
+    cfg = load_config(root)
+    st = derive(root, a.id)
+    if st["worktree"] and pathlib.Path(st["worktree"]).exists():
+        print(json.dumps({"branch": st["branch"], "worktree": st["worktree"], "base_sha": st["base_sha"]}))
+        return
+    base = cfg["base_branch"]
+    git("fetch", "origin", base, cwd=root, check=False)
+    has_remote = git("rev-parse", "--verify", "--quiet", f"origin/{base}", cwd=root, check=False)
+    start = f"origin/{base}" if has_remote else base
+    branch = f"{cfg['branch_prefix']}{a.id.lower()}-{slugify(st['title'])}"
+    wt_root = pathlib.Path(cfg["worktree_root"]).expanduser() if cfg["worktree_root"] else HOME / "worktrees"
+    wt = wt_root / root.name / a.id
+    wt.parent.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "-b", branch, str(wt), start, cwd=root)
+    base_sha = git("rev-parse", "HEAD", cwd=wt)
+    for k, v in (("branch", branch), ("worktree", str(wt)), ("base_sha", base_sha)):
+        append_event(root, a.id, {"ev": "set", "key": k, "value": v})
+    print(json.dumps({"branch": branch, "worktree": str(wt), "base_sha": base_sha, "task_dir": str(d)}))
+
+
+def _worktree_tree(wt):
+    """Tree object of the worktree exactly as it is now (tracked + untracked, honoring .gitignore).
+    Built in a throwaway index, so the worktree's real staging area is untouched."""
+    real = pathlib.Path(git("rev-parse", "--git-path", "index", cwd=wt))
+    real = real if real.is_absolute() else pathlib.Path(wt) / real
+    tmp = pathlib.Path(wt).parent / f".adlc-index-{os.getpid()}"
+    if real.exists():
+        shutil.copyfile(real, tmp)
+    try:
+        env = {"GIT_INDEX_FILE": str(tmp)}
+        git("add", "-A", cwd=wt, env=env)
+        return git("write-tree", cwd=wt, env=env)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _require_worktree(st):
+    if not st["worktree"] or not pathlib.Path(st["worktree"]).exists():
+        die(f"{st['id']} has no worktree yet (created at the plan stage)")
+    return st["worktree"]
+
+
+def cmd_snapshot(a):
+    root = project_root(a.project)
+    st = derive(root, a.id)
+    tree = _worktree_tree(_require_worktree(st))
+    append_event(root, a.id, {"ev": "set", "key": "snapshot_tree", "value": tree})
+    print(f"{a.id} snapshot {tree[:12]}")
+
+
+def cmd_diff(a):
+    """Diff of the worktree against the last snapshot (--since-snapshot) or the base commit.
+    Always refreshes <task dir>/changes.diff with the full change against the base."""
+    root = project_root(a.project)
+    st = derive(root, a.id)
+    wt = _require_worktree(st)
+    now_tree = _worktree_tree(wt)
+    full = git("diff", "--find-renames", st["base_sha"], now_tree, cwd=wt)
+    (task_dir(root, a.id) / "changes.diff").write_text(full + ("\n" if full else ""))
+    base = st.get("snapshot_tree") if a.since_snapshot else st["base_sha"]
+    if a.since_snapshot and not base:
+        die("no snapshot recorded; run `snapshot` before the loop")
+    args = ["diff", "--find-renames"] + (["--stat"] if a.stat else []) + [base, now_tree]
+    if a.path:
+        args += ["--", *a.path]
+    print(git(*args, cwd=wt) or "(no changes)")
+
+
+def cmd_source_split(a):
+    """GitHub write-back after an approved split: one sub-issue per subtask, linked to the parent issue."""
+    root = project_root(a.project)
+    st = derive(root, a.id)
+    src = st["source"]
+    if src.get("type") != "github":
+        print(f"{a.id}: source is {src.get('type')}; subtasks stay local")
+        return
+    repo, parent_n = src["repo"], src["ref"]
+    out = []
+    for cid in st["children"]:
+        c = derive(root, cid)
+        if c["source"].get("type") == "github":
+            continue  # already published
+        body = (task_dir(root, cid) / "task.md").read_text().split("---\n", 2)[-1].strip()
+        url = gh("issue", "create", "-R", repo, "--title", c["title"],
+                 "--body", f"{body}\n\nPart of #{parent_n} · created by ADLC ({cid})", cwd=root)
+        n = url.rstrip("/").rsplit("/", 1)[-1]
+        issue_id = gh("api", f"repos/{repo}/issues/{n}", "--jq", ".id", cwd=root)
+        linked = subprocess.run(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{parent_n}/sub_issues",
+                                 "-F", f"sub_issue_id={issue_id}"], cwd=root, capture_output=True, text=True)
+        append_event(root, cid, {"ev": "set", "key": "source",
+                                 "value": {"type": "github", "ref": n, "url": url, "repo": repo}})
+        out.append({"id": cid, "issue": url, "linked_as_sub_issue": linked.returncode == 0})
+    print(json.dumps(out, indent=2))
+
+
+def cmd_source_close(a):
+    """Write completion back to the task source.
+    local: move the inbox file to <inbox>/done/.  github: comment the close-out summary on the issue
+    (the PR's `Closes #N` closes the issue when it merges)."""
+    root = project_root(a.project)
+    st = derive(root, a.id)
+    if st["source"].get("type") == "github":
+        if not a.body_file:
+            die("github source needs --body-file with the comment to post")
+        url = gh("issue", "comment", st["source"]["ref"], "-R", st["source"]["repo"],
+                 "--body-file", a.body_file, cwd=root)
+        print(f"commented on #{st['source']['ref']}: {url}")
+        return
+    if st["source"].get("type") != "local":
+        print(f"{a.id}: source is {st['source'].get('type')}; nothing to write back")
+        return
+    f = root / st["source"]["ref"]
+    if f.exists():
+        dest = f.parent / "done" / f.name
+        dest.parent.mkdir(exist_ok=True)
+        shutil.move(str(f), dest)
+        print(f"moved {f.relative_to(root)} -> {dest.relative_to(root)}")
+
+
+def cmd_path(a):
+    root = project_root(a.project)
+    print(task_dir(root, a.id))
+
+
+def _fmt_secs(s):
+    s = int(s)
+    if s < 60:
+        return f"{s}s"
+    if s < 3600:
+        return f"{s // 60}m"
+    return f"{s // 3600}h{(s % 3600) // 60:02d}m"
+
+
+def cmd_show(a):
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    st = rebuild(root, a.id)
+    print(json.dumps(st, indent=2))
+
+
+def cmd_list(a):
+    roots = [pathlib.Path(p["path"]) for p in load_registry()["projects"]] if a.all \
+        else [project_root(a.project)]
+    rows = []
+    for r in roots:
+        for st in all_states(r):
+            if not a.include_final and st["status"] in FINAL_STATUSES:
+                continue
+            rows.append(st)
+    if a.json:
+        print(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        print("no tasks")
+        return
+    for st in rows:
+        work = sum(v["work"] for v in st["stages"].values())
+        wait = sum(v["wait"] for v in st["stages"].values())
+        if st["mode"] and st["since"]:  # include the still-open interval
+            live = (dt.datetime.now(dt.timezone.utc) - parse_t(st["since"])).total_seconds()
+            work, wait = (work + live, wait) if st["mode"] == "work" else (work, wait + live)
+        print(f"{st['project']:<16} {st['id']:<6} {st['stage'] or '-':<10} {st['status']:<15} "
+              f"work {_fmt_secs(work):>6}  wait {_fmt_secs(wait):>6}  loops {st['impl_loops']}  "
+              f"{st['title'][:50]}")
+
+
+def main():
+    p = argparse.ArgumentParser(prog="adlc.py", description=__doc__.split("\n")[0])
+    p.add_argument("--project", help="project root (default: nearest .adlc/ or git toplevel)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("init", help="set up .adlc/ in this project and register it")
+    s.add_argument("--base-branch")
+    s.add_argument("--test-command")
+    s.add_argument("--source-path", help="local inbox folder")
+    s.add_argument("--source", choices=["local", "github"], help="task source type")
+    s.add_argument("--repo", help="owner/name for the github source (default: origin)")
+    s.set_defaults(fn=cmd_init)
+
+    sub.add_parser("config", help="print merged config").set_defaults(fn=cmd_config)
+    s = sub.add_parser("config-set", help="set a config key (dotted, e.g. gates.plan)")
+    s.add_argument("key")
+    s.add_argument("value")
+    s.set_defaults(fn=cmd_config_set)
+    sub.add_parser("intake-list", help="list source tasks not yet imported (inbox files or open issues)") \
+        .set_defaults(fn=cmd_intake_list)
+
+    s = sub.add_parser("intake-import", help="import an inbox file, or an issue number for github")
+    s.add_argument("file", metavar="ref")
+    s.set_defaults(fn=cmd_intake_import)
+
+    s = sub.add_parser("create", help="create a task (subtasks, or tasks from other sources)")
+    s.add_argument("--title", required=True)
+    s.add_argument("--body-file")
+    s.add_argument("--parent")
+    s.add_argument("--type")
+    s.add_argument("--source-type")
+    s.add_argument("--source-ref")
+    s.add_argument("--start-stage", choices=STAGES)
+    s.set_defaults(fn=cmd_create)
+
+    s = sub.add_parser("stage", help="enter a stage")
+    s.add_argument("id")
+    s.add_argument("stage", choices=STAGES)
+    s.set_defaults(fn=cmd_stage)
+
+    s = sub.add_parser("pause", help="pause a working task (stops its clock); `stage` resumes it")
+    s.add_argument("id")
+    s.add_argument("--reason")
+    s.set_defaults(fn=cmd_pause)
+
+    s = sub.add_parser("await", help="open a human gate (starts the wait clock)")
+    s.add_argument("id")
+    s.add_argument("--gate", required=True, choices=["hard", "light", "escalation"])
+    s.add_argument("--question")
+    s.add_argument("--artifact", help="file in the task dir being approved (e.g. plan.md)")
+    s.set_defaults(fn=cmd_await)
+
+    s = sub.add_parser("decide", help="record the human's gate decision")
+    s.add_argument("id")
+    s.add_argument("decision", choices=DECISIONS)
+    s.add_argument("--note")
+    s.set_defaults(fn=cmd_decide)
+
+    s = sub.add_parser("test", help="record a test run result")
+    s.add_argument("id")
+    s.add_argument("result", choices=["pass", "fail"])
+    s.add_argument("--note")
+    s.set_defaults(fn=cmd_test)
+
+    s = sub.add_parser("set", help="set a field (type, summary, pr_url, metrics.<name>, ...)")
+    s.add_argument("id")
+    s.add_argument("key")
+    s.add_argument("value")
+    s.set_defaults(fn=cmd_set)
+
+    s = sub.add_parser("status", help="set task status")
+    s.add_argument("id")
+    s.add_argument("status", choices=["done", "split", "aborted", "blocked"])
+    s.add_argument("--note")
+    s.set_defaults(fn=cmd_status)
+
+    s = sub.add_parser("worktree", help="create the task's branch and git worktree")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_worktree)
+
+    s = sub.add_parser("snapshot", help="record the worktree's current state (before an implement loop)")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_snapshot)
+
+    s = sub.add_parser("diff", help="show changes in the worktree; refreshes changes.diff in the task dir")
+    s.add_argument("id")
+    s.add_argument("--since-snapshot", action="store_true", help="only what changed since `snapshot`")
+    s.add_argument("--stat", action="store_true")
+    s.add_argument("path", nargs="*", help="limit to these paths")
+    s.set_defaults(fn=cmd_diff)
+
+    s = sub.add_parser("source-split", help="publish an approved split to the source (github sub-issues)")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_source_split)
+
+    s = sub.add_parser("source-close", help="write completion back to the task source")
+    s.add_argument("id")
+    s.add_argument("--body-file", help="github: comment to post on the issue")
+    s.set_defaults(fn=cmd_source_close)
+
+    s = sub.add_parser("path", help="print a task's directory")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_path)
+
+    s = sub.add_parser("show", help="print a task's derived state")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_show)
+
+    s = sub.add_parser("list", help="list tasks")
+    s.add_argument("--all", action="store_true", help="every registered project")
+    s.add_argument("--include-final", action="store_true", help="include done/split/aborted")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_list)
+
+    a = p.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

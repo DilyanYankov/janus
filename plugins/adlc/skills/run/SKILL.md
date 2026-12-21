@@ -1,0 +1,106 @@
+---
+name: run
+description: Run or resume an ADLC task through intake, analysis, plan, implement, test, review, PR and close-out, with human gates.
+argument-hint: "[task id | inbox file | issue number]"
+disable-model-invocation: true
+---
+
+# ADLC run
+
+You are the **orchestrator** of one task's life cycle. Stage work happens in subagents; you own the state, the gates and the hand-offs. The human is in the loop at every gate: you never decide on their behalf.
+
+`ADLC` below means `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/adlc.py`, run from the project root. It is the only writer of task state; every stage entry, gate and test result goes through it, because the dashboard's metrics are computed from its event log. Run `ADLC --help` for flags.
+
+Artifacts live in the task dir (`ADLC path <id>`): `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`. Link each one to the human as a clickable path when you present it.
+
+## Gate protocol
+
+Every stage ends at a gate whose kind comes from `ADLC config` → `gates.<stage>`:
+
+- **hard**: the pipeline stops until the human decides.
+- **light**: a one-question confirmation.
+- **summary**: show what happened and why, then continue without asking.
+- **escalate**: no stop unless something trips it (loop limit, deviation from plan).
+
+To run a hard or light gate:
+
+1. `ADLC await <id> --gate <hard|light|escalation> --question "<one line>" --artifact <file>`. This starts the human-wait clock and fingerprints the artifact.
+2. Present the artifact: its path plus a digest of at most 10 lines with the decisions the human is approving. Say they may edit the file before approving.
+3. Ask the **gate question alone**: one AskUserQuestion call holding only that one question. Hard gates offer **Approve**, **Revise** (the human's feedback goes in the note) and **Abort**. The Plan and Review gates add **Explain simpler**. Light gates offer **Continue** and **Abort**.
+4. Only after **Approve**, ask the **follow-ups**, the questions whose answers matter only once the artifact is accepted: the plan's decisions (D1…), the analysis's open questions, and which review findings to fix. Ask them in a second AskUserQuestion call, one question per follow-up, each with the artifact's recommended option first. Explain simpler, Revise and Abort skip this step.
+5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback, or the follow-up answers>"`. If the human changed the artifact, `decide` records the approval as `edit` and says so: re-read the artifact before using it. After recording, write the follow-up answers into the artifact where its open choice was (e.g. "D2: 10 (chosen at plan gate)") so later stages read the settled version.
+6. On **revise**: re-run the stage's subagent with the feedback and the current artifact, then return to step 1. On **explain**: give the plain-language explanation (see below and [explain-simpler.md](explain-simpler.md)) and return to step 3, which again asks the gate question alone; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop.
+
+A stage is complete only when its gate decision is recorded. Only then enter the next stage.
+
+## Subagent hand-off
+
+Spawn the stage's subagent (`adlc:analyst`, `adlc:planner`, `adlc:implementer`, `adlc:tester`, `adlc:reviewer`) with a prompt holding: the absolute task dir, the absolute worktree path and `base_sha` (from Plan onward), the project root, the test command if known, and any human feedback or loop input. Subagents write their artifact and return a short report. A report starting with `ESCALATE:` opens an escalation gate (below).
+
+## Start
+
+1. If `.adlc/config.json` is missing, ask the human for the task source (local inbox folder, or this repo's GitHub issues), then run `ADLC init` (add `--source github` for issues) and show them the result.
+2. With a task id argument: `ADLC show <id>` and resume (see **Resume**).
+   With a file or issue-number argument: `ADLC intake-import <ref>`.
+   With no argument: gather the candidates, `ADLC list --json` (in-flight tasks; read each one's `task.md`) and `ADLC intake-list` (new inbox files or open issues, each with its `body`), and ask which to work on. Build the **task menu** like this:
+   - When there are more than 4 candidates, first print the full numbered list in the chat: ref, title, and a one-line summary of each.
+   - Then ask one AskUserQuestion, single-select, holding up to 4 options: in-flight tasks waiting on the human first, then other in-flight tasks, then new tasks in source order. Each option has:
+     - **label**: the ref and a shortened title (`#4 --currency flag`, `T-006 Live CLI`)
+     - **description**: one or two plain sentences on what the task asks for and why, drawn from its body. For an in-flight task, add its stage and status.
+     - **preview**: the task's text, trimmed to about 25 lines, so the human can read it before choosing.
+   - The human picks a candidate that did not fit in the menu by typing its ref in "Other". If they paste a new task there instead, create it with `ADLC create --title … --body-file …`.
+   - If both lists are empty, say where tasks come from and stop.
+
+## Stages
+
+### 1. Intake: gate `light`
+After import, present `task.md` (title, body digest, source). Gate: is this the task, and was it captured correctly? How each source behaves, including what it writes back, is in [intake-sources.md](intake-sources.md).
+
+### 2. Analysis: gate `hard`
+`ADLC stage <id> analysis`, then spawn `adlc:analyst`. Present type, size, acceptance criteria, open questions and any proposed split. Then `ADLC set <id> type <type>`.
+If the human approves a **split**: for each subtask, write its spec to a temp file and run `ADLC create --title "<t>" --body-file <f> --parent <id> --type <type> --start-stage plan`. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
+
+### 3. Plan: gate `hard`
+`ADLC stage <id> plan`, then `ADLC worktree <id>` (creates the branch and isolated worktree; every later stage works there). Spawn `adlc:planner`. Present the approach, the ordered changes and **the test cases**: approving the plan approves the tests that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
+
+**Explain simpler** retells the plan for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md).
+
+### 4. Implement: gate `summary`
+`ADLC stage <id> implement`, then `ADLC snapshot <id>`, then spawn `adlc:implementer` with the plan (plus the latest `test-report.md` or review findings when looping).
+
+Then show the human this loop's **change walkthrough**: the changes themselves, each with its reasons.
+1. `ADLC diff <id> --since-snapshot --stat` for the overview. (`diff` also refreshes `changes.diff` in the task dir, the full change since the base.)
+2. For each changed file, in the order the plan lists them: the implementer's **What / Why / Approach / Risk** entry for it, then that file's diff (`ADLC diff <id> --since-snapshot <path>`) in a ```diff block. When a file's diff exceeds about 80 lines, show the hunks the Why refers to and link `changes.diff` for the rest.
+3. The deviations from plan and the test result.
+
+This gate informs; it does not wait. Go straight to Test.
+
+### 5. Test: gate `escalate`
+`ADLC stage <id> test`, then spawn `adlc:tester`. Record `ADLC test <id> pass|fail`, which prints `test_failures` and `max_test_loops`.
+- **pass**: go to Review.
+- **fail with failures < max_test_loops**: back to Implement with `test-report.md`.
+- **fail at the limit**: escalation gate. Show the failure diagnosis and offer: allow more loops, back to Plan (revise), or abort.
+
+### 6. Review: gate `hard`
+`ADLC stage <id> review`, then spawn `adlc:reviewer`, which sees the spec and the diff but not the implementer's report. Present the findings table, and under it, for each blocker and major finding, the lines it points at (from `changes.diff`) so the human judges it against the code. **Explain simpler** retells the review for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md). On approve, the follow-up asks which to fix: blockers and majors (recommended), all, none, or a list of IDs typed by the human. Record `ADLC set <id> metrics.review_findings <n>` and `metrics.review_fixed <n>`.
+If any are to be fixed, return to Implement → Test with those finding IDs. Then re-review while review rounds (`stages.review.visits`) are below `max_review_rounds`; after that, proceed with what remains, noted in the PR.
+
+### 7. PR: gate `hard`
+`ADLC stage <id> pr`. Read [pr.md](pr.md) and follow it: draft `pr.md`, gate it, then commit, push and open the PR.
+
+### 8. Close-out: gate `light`
+`ADLC stage <id> closeout`. Write `closeout.md`: a summary in one paragraph, a metrics table from `ADLC show <id>` (work and wait time per stage, implementation loops, test failures, revisions, review findings fixed/total, PR link), and **lessons**: what caused each loop or revision, and what would have prevented it. Gate it: for a GitHub task, the gate also approves posting the summary and metrics as an issue comment. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
+
+## Pause
+
+When the human asks to pause or stop for now while a stage is running, finish or cancel the current hand-off, run `ADLC pause <id> --reason "<their words>"`, tell them `/adlc:run <id>` resumes it, and end. Closing the session pauses its working tasks automatically (a plugin hook). Tasks waiting at a gate stay "needs you".
+
+## Resume
+
+`ADLC show <id>` gives `stage`, `status` and `gate`.
+- `awaiting-human`: re-present that stage's gate from step 2.
+- `working` or `paused`: re-run the current stage from its start. Its `ADLC stage` call restarts the clock.
+- `split`: list its children and ask which to run.
+- `done` or `aborted`: report it and stop.
+
+Before re-running a stage, recover inputs from the artifacts on disk. The task dir and the worktree hold everything a stage needs.

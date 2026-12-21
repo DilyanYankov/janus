@@ -1,0 +1,8 @@
+{
+  "name": "adlc",
+  "displayName": "ADLC: AI Development Life Cycle",
+  "version": "0.1.0",
+  "description": "Runs a task through intake, analysis, plan, implement, test, review, PR and close-out with subagents per stage, human gates between them, and a local dashboard for progress and metrics.",
+  "author": { "name": "Dilyan Yankov" },
+  "keywords": ["sdlc", "workflow", "agents", "human-in-the-loop"]
+}
