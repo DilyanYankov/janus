@@ -93,10 +93,22 @@ select, button { font: inherit; color: inherit; background: var(--surface-1); bo
 .gate-bar .primary { background: var(--good); border-color: var(--good); color: #fff; }
 .gate-bar .chosen, .decide-in .acts .chosen { border-style: dashed; color: var(--text-secondary); font-weight: 500; }
 .gate-bar .chosen:disabled, .decide-in .acts .chosen:disabled { cursor: default; opacity: .8; }
+.gate-bar .danger.armed { background: var(--critical); border-color: var(--critical); color: #fff; }
+.gate-bar button:disabled { cursor: progress; opacity: .6; }
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20; max-width: min(640px, 92vw);
+  padding: 10px 16px; border-radius: 10px; font-size: 13px; box-shadow: 0 8px 30px rgba(0,0,0,0.3);
+  background: var(--surface-1); border: 1px solid var(--border); color: var(--text-primary); }
+#toast.ok { border-color: color-mix(in srgb, var(--good) 60%, transparent); }
+#toast.err { border-color: color-mix(in srgb, var(--critical) 60%, transparent); }
 .gate-bar .danger { color: var(--critical); border-color: color-mix(in srgb, var(--critical) 50%, transparent); }
 #docs-gate:not(:empty) { padding: 10px 20px; border-bottom: 1px solid var(--border); }
 #docs-gate .gate-bar { border-radius: 8px; }
 .detail .gate-bar { margin-top: 14px; grid-column: 1 / -1; align-self: start; }
+
+.explaining-note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; }
+.explaining-note button { padding: 2px 8px; font-size: 12px; }
+.chosen-link { padding: 2px 8px; font-size: 12px; margin-left: 8px; color: var(--good-text);
+  border-color: color-mix(in srgb, var(--good) 45%, transparent); }
 
 /* decision dialog */
 dialog.decide { width: min(620px, 94vw); max-height: 92vh; overflow-y: auto; padding: 0; border: 1px solid var(--border); border-radius: 12px;
@@ -320,6 +332,7 @@ pre .hunk { color: var(--text-secondary); display: block; }
     <div class="drawer-body"><nav id="docs-nav" aria-label="Documents"></nav><article id="docs-main"></article></div>
   </div></dialog>
   <dialog id="decide" class="decide" aria-label="Answer a gate"><form method="dialog" class="decide-in" id="decide-form"></form></dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
 </div>
 
 <script>
@@ -358,7 +371,20 @@ function totals(t) {
 }
 function revisions(t) { return STAGES.reduce((n, s) => n + t.stages[s].revisions, 0); }
 
+// Explain simpler was asked and its explanation is not written yet. Picked up by a session, it is an
+// agent's turn, not the human's; still pending, nothing happens until a session runs the task.
+function explaining(t) {
+  if (t.status !== "awaiting-human" || !t.gate) return null;
+  const ex = explainState(t);
+  if (!ex || ex.ready) return null;
+  const pd = t.pending_decision;
+  return { picked: !(pd && pd.decision === "explain"), what: NAMES[STAGES.indexOf(t.gate.stage)]?.toLowerCase() || "document" };
+}
+
 function statusLabel(t) {
+  const x = explaining(t);
+  if (x) return `<span class="status"><span class="dot" style="background:${x.picked ? "var(--series-1)" : "var(--warning)"}"></span>${
+    x.picked ? "Agent explaining" : "Explanation not started"}</span>`;
   const map = {
     "working":        ["var(--series-1)", "Agent working"],
     "awaiting-human": ["var(--warning)",  "Needs you"],
@@ -384,6 +410,7 @@ function pipeline(t) {
     else if (t.status === "done" || (i < cur)) cls += " done";
     else if (i === cur) cls += t.status === "aborted" ? " cur-stop"
       : t.status === "paused" ? " cur-paused"
+      : explaining(t)?.picked ? " cur-work"
       : (t.status === "awaiting-human" || t.status === "blocked") ? " cur-wait"
       : FINAL.has(t.status) ? " done" : " cur-work";
     const gates = GATES[t.project_path] || {};
@@ -469,7 +496,10 @@ function statusSub(t, inStage) {
 function taskRow(t) {
   const { work, wait, st } = totals(t);
   const inStage = t.stage ? st[t.stage].work + st[t.stage].wait : 0;
-  const sub = t.status === "awaiting-human" && t.gate?.question ? "Waiting on you: " + t.gate.question
+  const x = explaining(t);
+  const sub = x ? (x.picked ? `Writing a simpler explanation of the ${x.what}`
+                            : `Simpler explanation asked; no session has picked it up. Run /janus:run ${t.id}`)
+            : t.status === "awaiting-human" && t.gate?.question ? "Waiting on you: " + t.gate.question
             : t.summary || (t.parent ? `Subtask of ${t.parent}`
               : t.source?.type === "github" ? `Issue #${t.source.ref}` : t.source?.ref || "");
   const isOpen = open.has(key(t));
@@ -493,7 +523,7 @@ function visibleTasks() {
 function render() {
   const all = DATA.projects.flatMap(p => p.tasks);
   const inflight = all.filter(t => !FINAL.has(t.status));
-  const needs = inflight.filter(t => t.status === "awaiting-human" || t.status === "blocked")
+  const needs = inflight.filter(t => (t.status === "awaiting-human" || t.status === "blocked") && !explaining(t)?.picked)
     .sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
   const paused = inflight.filter(t => t.status === "paused").length;
   const weekAgo = Date.now() - 7 * 86400e3;
@@ -523,14 +553,17 @@ function render() {
   $("#needs").innerHTML = !needs.length
     ? (inflight.length ? `<div class="card closed" style="margin-top:16px"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 21V9a8 8 0 0 1 16 0v12h-2V9a6 6 0 0 0-5-5.9V21h-2V3.1A6 6 0 0 0 6 9v12z"/></svg>
         <span><b style="font-family:var(--display);letter-spacing:.04em">The gates are closed.</b> Nothing is waiting on you; the agents are at work.</span></div>` : "")
+      + explainingNote(inflight)
     : `<h2>Needs you · the gates are open</h2><div class="card list needs">` + needs.map(t =>
     `<div class="row" data-open="${esc(key(t))}">
       <span class="badge warn" aria-label="Needs your decision">!</span>
       <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${NAMES[STAGES.indexOf(t.stage)] || ""} ${t.gate?.kind ? "(" + esc(t.gate.kind) + " gate)" : ""}</div></div>
-      <div class="q">${esc(t.gate?.question || "Run /janus:run " + t.id + " to continue")}</div>
+      <div class="q">${explaining(t) ? `Simpler explanation asked; no session has picked it up. Run <code>/janus:run ${esc(t.id)}</code>`
+        : esc(t.gate?.question || "Run /janus:run " + t.id + " to continue")}${t.gate && explainState(t)?.ready
+        ? ` <button class="chosen-link" data-art="${esc(explainState(t).name)}" data-k="${esc(key(t))}">✓ Simpler explanation ready</button>` : ""}</div>
       <div class="num">${dur((Date.now() - Date.parse(t.since)) / 1000)}<small>waiting</small></div>
       ${t.gate ? `<button class="decide-btn" data-decide="${esc(key(t))}">Decide</button>` : "<span></span>"}
-    </div>`).join("") + `</div>`;
+    </div>`).join("") + `</div>` + explainingNote(inflight);
 
   const vis = visibleTasks();
   const anyTasks = vis.some(p => p.tasks.length);
@@ -553,6 +586,15 @@ function render() {
   } else $("#agg").innerHTML = "";
 }
 
+// Under Needs you: the gates whose explanation an agent is writing, so they do not seem to have gone.
+function explainingNote(inflight) {
+  const xs = inflight.filter(t => explaining(t)?.picked);
+  if (!xs.length) return "";
+  return `<div class="explaining-note"><span class="dot" style="background:var(--series-1)"></span>Writing simpler explanations: ${
+    xs.map(t => `<button data-open-task="${esc(key(t))}">${esc(t.id)} ${esc(NAMES[STAGES.indexOf(t.gate.stage)] || "")}</button>`).join(" ")}
+    <span class="muted">· each comes back here when it is written</span></div>`;
+}
+
 function findTask(k) { return DATA.projects.flatMap(p => p.tasks).find(t => key(t) === k); }
 
 // interactions
@@ -563,8 +605,11 @@ document.addEventListener("click", async (e) => {
   if (ab) { const t = findTask(ab.dataset.k); if (t) openArtifact(t.project_path, t.id, ab.dataset.art); return; }
   const db = e.target.closest("[data-decide]");
   if (db) { const t = findTask(db.dataset.decide); if (t) openDecide(t); return; }
+  const ot = e.target.closest("[data-open-task]");
+  if (ot) { open.add(ot.dataset.openTask); render();
+    document.querySelector(`#projects .row[data-open="${CSS.escape(ot.dataset.openTask)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
   const gb = e.target.closest("[data-gate-act]");
-  if (gb) { const t = findTask(gb.dataset.k); if (t) openDecide(t, gb.dataset.gateAct); return; }
+  if (gb) { const t = findTask(gb.dataset.k); if (t && t.gate) barAct(t, gb.dataset.gateAct); return; }
   if (e.target.closest(".detail")) return;
   const row = e.target.closest("[data-open]");
   if (row) { const k = row.dataset.open; open.has(k) ? open.delete(k) : open.add(k); render(); }
@@ -881,13 +926,67 @@ function actionButton(t, d, label, cls, attr) {
     title="Explain simpler was chosen at this gate">✓ Read the simpler explanation</button>`;
 }
 
+// Gate-bar state that has to survive the page re-rendering every second: an Abort armed for its
+// confirming click, and answers on their way to the server.
+let barArmed = null;             // {sig, until}
+const barSending = new Set();    // gate signatures
+const gateSig = (t) => key(t) + "|" + t.gate.opened;
+const isArmed = (t) => barArmed && barArmed.sig === gateSig(t) && Date.now() < barArmed.until;
+
 function gateBar(t) {
   if (!(t && t.status === "awaiting-human" && t.gate)) return "";
   const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard", n = (g.followups || []).length;
+  const busy = barSending.has(gateSig(t)) ? "disabled" : "";
   return `<div class="gate-bar"><div class="gq">${esc(g.question || "Waiting on you")}
       <small>${esc(t.id)} · ${esc(NAMES[STAGES.indexOf(g.stage)] || g.stage)} (${esc(g.kind)} gate)${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
-    ${GATE_ACTIONS[kind].map(([d, label, cls]) =>
-      actionButton(t, d, label, cls, `data-gate-act="${d}" data-k="${esc(key(t))}"`)).join("")}</div>`;
+    ${GATE_ACTIONS[kind].map(([d, label, cls]) => {
+      const armed = d === "abort" && isArmed(t);
+      return actionButton(t, d, armed ? `Abort ${esc(t.id)}: click again` : label, cls + (armed ? " armed" : ""),
+        `data-gate-act="${d}" data-k="${esc(key(t))}" ${busy}`);
+    }).join("")}</div>`;
+}
+
+// A bar button answers at once when nothing more is needed: Explain simpler, and Approve or Continue at
+// a gate without follow-up questions. Abort takes a second click on the same button. Revise (feedback)
+// and Approve with follow-up questions open the decision dialog.
+async function barAct(t, act) {
+  const sig = gateSig(t);
+  if (barSending.has(sig)) return;
+  if (act === "revise" || (act === "approve" && (t.gate.followups || []).length)) { openDecide(t, act); return; }
+  if (act === "abort" && !isArmed(t)) {
+    barArmed = { sig, until: Date.now() + 5000 };
+    refreshBars(); setTimeout(refreshBars, 5100);
+    return;
+  }
+  barArmed = null; barSending.add(sig); refreshBars();
+  try {
+    await sendDecision(t, act);
+    toast(`${t.id}: ` + (act === "explain" ? "asked for a simpler explanation. It opens in the drawer when it is written."
+      : act === "abort" ? "aborted." : (t.gate.kind === "hard" ? "approved." : "continuing.")) , true);
+    await poll();
+  } catch (err) { toast(`${t.id}: ${err.message}`, false); }
+  finally { barSending.delete(sig); refreshBars(); }
+}
+function refreshBars() { drawerGateSig = ""; syncDrawerDecide(); render(); }
+
+let toastTimer = null;
+function toast(msg, ok) {
+  const el = $("#toast");
+  el.textContent = msg; el.className = ok ? "ok" : "err"; el.hidden = false;
+  if ($("#docs").open && !$("#docs").contains(el)) $("#docs").append(el);  // above the drawer, which sits in the top layer
+  else if (!$("#docs").open && el.parentElement !== document.body) document.body.append(el);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { el.hidden = true; }, ok ? 4000 : 8000);
+}
+
+// The one place answers are sent: the bar and the dialog both use it.
+async function sendDecision(t, decision, { note = "", answers } = {}) {
+  const r = await fetch("/api/decide", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Janus-Token": TOKEN },
+    body: JSON.stringify({ project: t.project_path, id: t.id, decision, note, answers, opened: t.gate.opened }) });
+  const body = await r.json().catch(() => ({}));
+  if (r.status === 403) throw new Error("The dashboard server restarted since this page loaded. Reload the page, then answer again.");
+  if (!r.ok) throw new Error(body.error || `failed (${r.status})`);
+  return body;
 }
 let drawerGateSig = "";
 function syncDrawerDecide() {
@@ -1004,17 +1103,14 @@ $("#decide-form").addEventListener("click", async (e) => {
   }
   b.closest(".acts").querySelectorAll("button").forEach(x => x.disabled = true);
   try {
-    const r = await fetch("/api/decide", { method: "POST",
-      headers: { "Content-Type": "application/json", "X-Janus-Token": TOKEN },
-      body: JSON.stringify({ project: deciding.project_path, id: deciding.id, decision, note, answers, opened: deciding.gate.opened }) });
-    const body = await r.json().catch(() => ({}));
-    if (r.status === 403) throw new Error("The dashboard server restarted since this page loaded. Reload the page, then answer again.");
-    if (!r.ok) throw new Error(body.error || `failed (${r.status})`);
-    show(true, decision === "explain"
-      ? "Asked for a simpler explanation. It opens here when the session has written it."
-      : "Recorded. The session working on this task picks it up; if none is running, /janus:run " + deciding.id + " continues it.");
+    await sendDecision(deciding, decision, { note, answers });
+    // recorded: close at once, and confirm in the message at the bottom (errors keep the dialog open)
+    const id = deciding.id, light = deciding.gate.kind !== "hard";
     deciding = null;
-    setTimeout(() => { if ($("#decide").open) $("#decide").close(); }, 1600);
+    $("#decide").close();
+    toast(`${id}: ` + (decision === "explain" ? "asked for a simpler explanation. It opens in the drawer when it is written."
+      : decision === "abort" ? "aborted." : decision === "revise" ? "sent back for revision."
+      : light ? "continuing." : "approved."), true);
     poll();
   } catch (err) {
     show(false, err.message);
