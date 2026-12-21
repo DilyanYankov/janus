@@ -883,99 +883,6 @@ def cmd_path(a):
     print(task_dir(root, a.id))
 
 
-# Bring an open dashboard tab to the front, one script per browser: a script naming a browser's own
-# commands compiles only where that browser is installed, so each runs only while its browser runs.
-# Each prints "ok" when it found a dashboard tab.
-_FOCUS_TAB = {
-    "Safari": """
-on run argv
-  tell application "Safari"
-    repeat with w in windows
-      repeat with t in tabs of w
-        try
-          set u to URL of t
-          if u starts with ("http://localhost:" & item 1 of argv) or u starts with ("http://127.0.0.1:" & item 1 of argv) then
-            set current tab of w to t
-            set index of w to 1
-            activate
-            return "ok"
-          end if
-        end try
-      end repeat
-    end repeat
-  end tell
-  return ""
-end run
-""",
-    "Google Chrome": """
-on run argv
-  tell application "Google Chrome"
-    repeat with w in windows
-      set i to 0
-      repeat with t in tabs of w
-        set i to i + 1
-        try
-          set u to URL of t
-          if u starts with ("http://localhost:" & item 1 of argv) or u starts with ("http://127.0.0.1:" & item 1 of argv) then
-            set active tab index of w to i
-            set index of w to 1
-            activate
-            return "ok"
-          end if
-        end try
-      end repeat
-    end repeat
-  end tell
-  return ""
-end run
-""",
-}
-
-
-def _focus_dashboard_tab(port):
-    """Return the browser whose dashboard tab is now in front, or "" when no running browser has one."""
-    for app, script in _FOCUS_TAB.items():
-        if subprocess.run(["pgrep", "-xq", app]).returncode != 0:
-            continue  # not running: never launch a browser just to look
-        r = subprocess.run(["osascript", "-", str(port)], input=script, capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip() == "ok":
-            return app
-    return ""
-
-
-def cmd_open_doc(a):
-    """Show a task document in the dashboard, reusing an open dashboard tab when there is one."""
-    import time
-    import urllib.parse
-    import urllib.request
-    root = project_root(a.project)
-    task_dir(root, a.id)
-    base = f"http://localhost:{a.port}"
-    try:
-        urllib.request.urlopen(f"{base}/api/state", timeout=2).close()
-    except OSError:
-        print("dashboard not running; start it with /janus:dashboard")
-        return
-    # the request the dashboard tabs watch for: the visible one opens this document
-    HOME.mkdir(parents=True, exist_ok=True)
-    req = {"id": str(time.time_ns()), "t": time.time(), "project": str(root), "task": a.id, "art": a.name}
-    tmp = HOME / "open-request.json.tmp"
-    tmp.write_text(json.dumps(req))
-    tmp.replace(HOME / "open-request.json")
-    if sys.platform == "darwin":
-        app = _focus_dashboard_tab(a.port)
-        if app:
-            print(f"showing {a.name} in the open dashboard tab ({app})")
-            return
-    url = f"{base}/?" + urllib.parse.urlencode({"project": str(root), "task": a.id, "art": a.name})
-    opener = "open" if sys.platform == "darwin" else "xdg-open"
-    try:
-        subprocess.run([opener, url], check=False)
-        print(f"opened {a.name} in a new dashboard tab")
-    except OSError:
-        print(f"open this in a browser: {url}")
-
-
 def _fmt_secs(s):
     s = int(s)
     if s < 60:
@@ -1163,12 +1070,6 @@ def main():
     s = sub.add_parser("path", help="print a task's directory")
     s.add_argument("id")
     s.set_defaults(fn=cmd_path)
-
-    s = sub.add_parser("open-doc", help="show a task document in the dashboard, reusing an open tab")
-    s.add_argument("id")
-    s.add_argument("name", help="document in the task dir, e.g. plan-explained.md")
-    s.add_argument("--port", type=int, default=4777)
-    s.set_defaults(fn=cmd_open_doc)
 
     s = sub.add_parser("gates", help="open gates, longest wait first (the session's gate queue)")
     s.add_argument("ids", nargs="*", help="only these tasks (default: every task in the project)")

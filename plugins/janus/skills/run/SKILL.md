@@ -77,9 +77,8 @@ Spawn each agent in the background (see **You are a dispatcher**) with a prompt 
 ## Explain simpler
 
 Spawn `janus:explainer` in the background with the task dir, the gate's artifact, and from Plan onward the worktree and `base_sha`. If the human asked in the chat for an existing explanation to be plainer still, say so in the prompt. When it returns:
-1. `ADLC open-doc <id> <artifact>-explained.md` opens the drawn version in the dashboard. If the dashboard is not running, carry on.
-2. In the chat, show the text diagram and the gist the explainer returned, and link `<artifact>-explained.md`.
-3. Ask the gate again (step 3), without Explain simpler. With `gate_answers: dashboard`, wait for the dashboard instead.
+1. In the chat, show the text diagram and the gist the explainer returned, and link `<artifact>-explained.md`. Do not open it in the dashboard: the dashboard marks it ready, and the human opens it there when they choose.
+2. Ask the gate again (step 3), without Explain simpler. With `gate_answers: dashboard`, wait for the dashboard instead.
 
 Other tasks keep moving while the explainer works.
 
