@@ -1,6 +1,8 @@
-# ADLC: AI Development Life Cycle
+# Janus
 
-A Claude Code plugin that takes a task from intake to an open pull request. Each stage's work is done by its own subagent, a human decides at the gates between stages, and a local dashboard shows every task's progress across projects.
+*The Roman god of gates and transitions, with one face on what was decided and one on what comes next.*
+
+Janus is a Claude Code plugin that runs an **AI development life cycle (ADLC)**: it takes a task from intake to an open pull request. Subagents do the work of each stage; you decide at the gates between them. A live dashboard shows every task across your projects.
 
 ```
 intake → analysis → plan → implement → test → review → PR → close-out
@@ -8,33 +10,57 @@ intake → analysis → plan → implement → test → review → PR → close-
                                          └── fail → implement (max 3, then asks you)
 ```
 
-| Gate | Meaning |
+| Gate | What happens |
 |---|---|
-| **HARD** | Stops until you approve, approve after editing the file, send back with feedback, or abort |
+| **HARD** | Stops until you choose **Approve**, **Revise** (with feedback) or **Abort**. Edit the document before approving and Janus notices and uses your version. Plan and Review also offer **Explain simpler**. |
 | light | One-question confirmation |
-| summary | Shows what changed and why, then continues |
+| summary | Shows each changed file's diff with what changed, why, the approach and the risk, then continues |
 | loop | Test failures go back to Implement automatically, up to `max_test_loops`, then ask you |
+
+The gate question is always asked on its own. Follow-ups (the plan's decisions, which review findings to fix) come in a second question, only after you approve.
 
 ## Install
 
 ```bash
-claude plugin marketplace add /path/to/AISDLC
-claude plugin install adlc@aisdlc
+claude plugin marketplace add /path/to/janus
+claude plugin install janus@janus
 ```
 
-To try it in a single session without installing: `claude --plugin-dir /path/to/AISDLC/plugins/adlc`.
+To try it in one session without installing: `claude --plugin-dir /path/to/janus/plugins/janus`.
 
-Requirements: `python3`, `git`, and for the PR stage `gh` logged in to GitHub.
+Requirements: `python3`, `git`, and for GitHub issues and the PR stage, `gh` logged in to GitHub.
 
 ## Use
 
 In the repo you want to work on:
 
-1. Drop a task into `.adlc/inbox/` as a `.md` file (the first line is the title), or paste it when asked.
-2. Run `/adlc:run`. It sets up `.adlc/` on first use, lists new and in-flight tasks, and runs the one you pick.
-3. Run `/adlc:dashboard` to open http://localhost:4777.
+1. Run `/janus:run`. On first use it asks where tasks come from: a local inbox folder (`.adlc/inbox/`, one `.md` file per task) or the repo's GitHub issues. It then shows a menu of open and in-flight tasks, each with a description and a preview.
+2. Run `/janus:dashboard` to open the live dashboard at http://localhost:4777.
 
-A task is **Paused** when nobody is working on it: you closed its session mid-stage (a plugin hook pauses it), you said "pause", or it is a subtask from a split that hasn't been started. A paused task's clock stops. Tasks waiting at a gate stay **Needs you**. To resume a task, in any session, run `/adlc:run T-002`. Run several tasks in parallel from separate Claude Code sessions: each task gets its own branch and git worktree.
+To resume a task, in any session, run `/janus:run T-002`. Run several tasks in parallel from separate Claude Code sessions: each task gets its own branch and git worktree.
+
+**Explain simpler** (Plan and Review gates) retells the plan or the review in plain language, with a box-and-arrow picture of the flow: changed parts for a plan, finding locations for a review. It is saved as `plan-explained.md` or `review-explained.md`, and the dashboard draws the picture as a flowchart.
+
+A task is **Paused** when nobody is working on it: you closed its session mid-stage (a plugin hook pauses it), you said "pause", or it is a subtask from a split that has not been started. A paused task's clock stops. Tasks waiting at a gate stay **Needs you**.
+
+## GitHub issues
+
+With the GitHub source:
+- `/janus:run 12` imports issue #12. Labels set the task type (bug, enhancement → feature, refactor, documentation → docs).
+- An approved split creates one issue per subtask, linked to the parent as sub-issues.
+- The PR body says `Closes #12`, so merging closes the issue.
+- After the close-out gate, a summary with metrics is posted as an issue comment.
+
+Nothing is written to GitHub before the gate that approved it.
+
+## Dashboard
+
+- **Needs you:** tasks waiting on your decision, longest wait first, with the question being asked.
+- **Pipeline:** one row per task with an 8-stage strip and its status: agent working, needs you, paused, done.
+- **Metrics:** agent time vs time waiting on you per stage, implementation loops, test failures, revisions, and review findings fixed.
+- **Documents:** every artifact the agents wrote, in pipeline order, formatted, with chips for test results, review verdicts and severities, and a per-file diff viewer.
+
+It updates live: the server pushes a change the moment any task file changes.
 
 ## What it writes
 
@@ -42,50 +68,42 @@ A task is **Paused** when nobody is working on it: you closed its session mid-st
 |---|---|
 | `.adlc/config.json` | Project settings (below) |
 | `.adlc/inbox/` | Local task source; finished tasks move to `inbox/done/` |
-| `.adlc/tasks/T-NNN/` | `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`, plus `events.jsonl` (source of truth) and `state.json` (derived) |
+| `.adlc/tasks/T-NNN/` | `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `changes.diff`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`, plus `events.jsonl` (the source of truth) and `state.json` (derived from it) |
 | `~/.adlc/registry.json` | Projects the dashboard watches |
-| `~/.adlc/worktrees/<project>/<task>/` | One worktree per task |
+| `~/.adlc/worktrees/<project>/<task>/` | One git worktree per task |
 
 `.adlc/` is excluded through `.git/info/exclude`, so it stays out of commits without changing your `.gitignore`.
 
 ## Config
 
-`.adlc/config.json`; edit it directly or run `adlc.py config-set <key> <value>`:
+Edit `.adlc/config.json`, or run `python3 plugins/janus/scripts/adlc.py config-set <key> <value>`:
 
 | Key | Default | |
 |---|---|---|
+| `task_source` | `{"type": "local", "path": ".adlc/inbox"}` | or `{"type": "github"}` |
 | `base_branch` | origin's default branch, else `main` | PRs target this |
 | `test_command` | discovered by the planner | e.g. `npm test` |
 | `max_test_loops` | `3` | Failed test runs before asking you |
 | `max_review_rounds` | `2` | Reviews before shipping with remaining findings noted |
 | `branch_prefix` | `adlc/` | |
 | `worktree_root` | `~/.adlc/worktrees` | |
-| `gates.<stage>` | see diagram | `hard`, `light`, `summary` or `escalate` |
-| `task_source` | `{"type": "local", "path": ".adlc/inbox"}` | GitHub and Jira are planned |
-
-## Metrics
-
-Every stage entry, gate and test result is an event in `events.jsonl`. From these, the dashboard and `adlc.py list` show:
-- agent time and time waiting on you, per stage
-- implementation loops and test runs (and how many failed)
-- revisions per gate
-- review findings fixed out of total
-- cycle time
+| `gates.<stage>` | see the diagram | `hard`, `light`, `summary` or `escalate` |
 
 ## Layout
 
 ```
-.claude-plugin/marketplace.json     local marketplace
-plugins/adlc/
+.claude-plugin/marketplace.json     marketplace
+plugins/janus/
   .claude-plugin/plugin.json
-  skills/run/                       /adlc:run: orchestrator and gates (+ pr.md, intake-sources.md)
-  skills/dashboard/                 /adlc:dashboard
+  skills/run/                       /janus:run: orchestrator and gates (+ pr.md, intake-sources.md, explain-simpler.md)
+  skills/dashboard/                 /janus:dashboard
   agents/                           analyst, planner, implementer, tester, reviewer
-  scripts/adlc.py                   state and metrics CLI (the only writer of .adlc/ state)
+  hooks/hooks.json                  pauses a session's working tasks when it ends
+  scripts/adlc.py                   state and metrics CLI, the only writer of .adlc/ state
+  scripts/session_hook.py
   dashboard/                        server.py + index.html
 ```
 
 ## Roadmap
 
-- GitHub Issues and Jira intake, with subtasks written back to the source.
-- Close-out comments posted on the source issue.
+- Jira as a task source.

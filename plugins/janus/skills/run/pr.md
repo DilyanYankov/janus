@@ -28,7 +28,7 @@ head: <state branch>
 ## Review
 <findings fixed; findings dismissed or remaining, with the human's reason>
 
-## ADLC
+## Janus
 Task <id>: <title> · implementation loops <n> · review findings fixed <x>/<y>
 ```
 

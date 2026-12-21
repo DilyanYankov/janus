@@ -1,14 +1,14 @@
 {
-  "name": "aisdlc",
-  "description": "Local marketplace for the ADLC (AI Development Life Cycle) plugin.",
+  "name": "janus",
+  "description": "Marketplace for Janus, an AI development life cycle plugin for Claude Code.",
   "owner": {
     "name": "Dilyan Yankov"
   },
   "plugins": [
     {
-      "name": "adlc",
-      "source": "./plugins/adlc",
-      "description": "AI Development Life Cycle: task intake to pull request, with human gates and a progress dashboard."
+      "name": "janus",
+      "source": "./plugins/janus",
+      "description": "AI development life cycle: task intake to pull request, with human gates and a live dashboard."
     }
   ]
 }

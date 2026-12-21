@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ADLC dashboard: a local, read-only view of every registered project's tasks.
+"""Janus dashboard: a local, read-only view of every registered project's tasks.
 
 Serves index.html plus these endpoints, on 127.0.0.1 only:
   /api/state                               all projects and their task states
@@ -212,7 +212,7 @@ def main():
     except OSError as e:
         print(f"port {a.port} unavailable ({e}); is the dashboard already running?", file=sys.stderr)
         sys.exit(2)
-    print(f"ADLC dashboard on http://localhost:{a.port}", flush=True)
+    print(f"Janus dashboard on http://localhost:{a.port}", flush=True)
     srv.serve_forever()
 
 

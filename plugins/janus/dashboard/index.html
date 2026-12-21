@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ADLC dashboard</title>
+<title>Janus</title>
 <style>
 .viz-root {
   color-scheme: light;
@@ -218,7 +218,7 @@ pre .hunk { color: var(--text-secondary); display: block; }
 <body>
 <div class="viz-root">
   <header>
-    <h1>ADLC</h1>
+    <h1>Janus</h1>
     <span class="muted" id="meta">loading…</span>
     <div class="controls">
       <select id="proj" aria-label="Project"><option value="">All projects</option></select>
@@ -423,15 +423,15 @@ function render() {
     `<div class="row" data-open="${esc(key(t))}">
       <span class="badge warn" aria-label="Needs your decision">!</span>
       <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${NAMES[STAGES.indexOf(t.stage)] || ""} ${t.gate?.kind ? "(" + esc(t.gate.kind) + " gate)" : ""}</div></div>
-      <div class="q">${esc(t.gate?.question || "Run /adlc:run " + t.id + " to continue")}</div>
+      <div class="q">${esc(t.gate?.question || "Run /janus:run " + t.id + " to continue")}</div>
       <div class="num">${dur((Date.now() - Date.parse(t.since)) / 1000)}<small>waiting</small></div>
     </div>`).join("") + `</div>` : "";
 
   const vis = visibleTasks();
   const anyTasks = vis.some(p => p.tasks.length);
   $("#projects").innerHTML = !DATA.projects.length
-    ? `<div class="card empty">No projects registered yet. In a repo, run <code>/adlc:run</code> to set one up.</div>`
-    : !anyTasks ? `<div class="card empty">No ${$("#fin").checked ? "" : "in-flight "}tasks. Drop a task file into <code>.adlc/inbox/</code> and run <code>/adlc:run</code>.</div>`
+    ? `<div class="card empty">No projects registered yet. In a repo, run <code>/janus:run</code> to set one up.</div>`
+    : !anyTasks ? `<div class="card empty">No ${$("#fin").checked ? "" : "in-flight "}tasks. Drop a task file into <code>.adlc/inbox/</code> and run <code>/janus:run</code>.</div>`
     : vis.filter(p => p.tasks.length).map(p => `<h2>${esc(p.name)}${p.missing ? ' <span class="muted">(folder missing)</span>' : ""}</h2>
         <div class="colhead"><span>ID</span><span>Task</span><span>Pipeline</span><span>Status</span><span class="r">Loops</span><span class="r">Total</span></div>
         <div class="card list">${p.tasks.map(taskRow).join("")}</div>`).join("");
@@ -724,7 +724,7 @@ document.addEventListener("click", (e) => {
   if (j) { e.preventDefault(); document.getElementById(j.dataset.jump)?.scrollIntoView({ behavior: "smooth", block: "start" }); }
 });
 
-// Deep link: /?project=<path>&task=<T-001>&art=<file> opens that artifact (used by /adlc:run).
+// Deep link: /?project=<path>&task=<T-001>&art=<file> opens that artifact (used by /janus:run).
 const deepLink = new URLSearchParams(location.search);
 
 async function poll() {

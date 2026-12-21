@@ -5,7 +5,7 @@ argument-hint: "[task id | inbox file | issue number]"
 disable-model-invocation: true
 ---
 
-# ADLC run
+# Janus run
 
 You are the **orchestrator** of one task's life cycle. Stage work happens in subagents; you own the state, the gates and the hand-offs. The human is in the loop at every gate: you never decide on their behalf.
 
@@ -35,7 +35,7 @@ A stage is complete only when its gate decision is recorded. Only then enter the
 
 ## Subagent hand-off
 
-Spawn the stage's subagent (`adlc:analyst`, `adlc:planner`, `adlc:implementer`, `adlc:tester`, `adlc:reviewer`) with a prompt holding: the absolute task dir, the absolute worktree path and `base_sha` (from Plan onward), the project root, the test command if known, and any human feedback or loop input. Subagents write their artifact and return a short report. A report starting with `ESCALATE:` opens an escalation gate (below).
+Spawn the stage's subagent (`janus:analyst`, `janus:planner`, `janus:implementer`, `janus:tester`, `janus:reviewer`) with a prompt holding: the absolute task dir, the absolute worktree path and `base_sha` (from Plan onward), the project root, the test command if known, and any human feedback or loop input. Subagents write their artifact and return a short report. A report starting with `ESCALATE:` opens an escalation gate (below).
 
 ## Start
 
@@ -57,16 +57,16 @@ Spawn the stage's subagent (`adlc:analyst`, `adlc:planner`, `adlc:implementer`, 
 After import, present `task.md` (title, body digest, source). Gate: is this the task, and was it captured correctly? How each source behaves, including what it writes back, is in [intake-sources.md](intake-sources.md).
 
 ### 2. Analysis: gate `hard`
-`ADLC stage <id> analysis`, then spawn `adlc:analyst`. Present type, size, acceptance criteria, open questions and any proposed split. Then `ADLC set <id> type <type>`.
+`ADLC stage <id> analysis`, then spawn `janus:analyst`. Present type, size, acceptance criteria, open questions and any proposed split. Then `ADLC set <id> type <type>`.
 If the human approves a **split**: for each subtask, write its spec to a temp file and run `ADLC create --title "<t>" --body-file <f> --parent <id> --type <type> --start-stage plan`. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
 
 ### 3. Plan: gate `hard`
-`ADLC stage <id> plan`, then `ADLC worktree <id>` (creates the branch and isolated worktree; every later stage works there). Spawn `adlc:planner`. Present the approach, the ordered changes and **the test cases**: approving the plan approves the tests that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
+`ADLC stage <id> plan`, then `ADLC worktree <id>` (creates the branch and isolated worktree; every later stage works there). Spawn `janus:planner`. Present the approach, the ordered changes and **the test cases**: approving the plan approves the tests that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
 
 **Explain simpler** retells the plan for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md).
 
 ### 4. Implement: gate `summary`
-`ADLC stage <id> implement`, then `ADLC snapshot <id>`, then spawn `adlc:implementer` with the plan (plus the latest `test-report.md` or review findings when looping).
+`ADLC stage <id> implement`, then `ADLC snapshot <id>`, then spawn `janus:implementer` with the plan (plus the latest `test-report.md` or review findings when looping).
 
 Then show the human this loop's **change walkthrough**: the changes themselves, each with its reasons.
 1. `ADLC diff <id> --since-snapshot --stat` for the overview. (`diff` also refreshes `changes.diff` in the task dir, the full change since the base.)
@@ -76,13 +76,13 @@ Then show the human this loop's **change walkthrough**: the changes themselves, 
 This gate informs; it does not wait. Go straight to Test.
 
 ### 5. Test: gate `escalate`
-`ADLC stage <id> test`, then spawn `adlc:tester`. Record `ADLC test <id> pass|fail`, which prints `test_failures` and `max_test_loops`.
+`ADLC stage <id> test`, then spawn `janus:tester`. Record `ADLC test <id> pass|fail`, which prints `test_failures` and `max_test_loops`.
 - **pass**: go to Review.
 - **fail with failures < max_test_loops**: back to Implement with `test-report.md`.
 - **fail at the limit**: escalation gate. Show the failure diagnosis and offer: allow more loops, back to Plan (revise), or abort.
 
 ### 6. Review: gate `hard`
-`ADLC stage <id> review`, then spawn `adlc:reviewer`, which sees the spec and the diff but not the implementer's report. Present the findings table, and under it, for each blocker and major finding, the lines it points at (from `changes.diff`) so the human judges it against the code. **Explain simpler** retells the review for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md). On approve, the follow-up asks which to fix: blockers and majors (recommended), all, none, or a list of IDs typed by the human. Record `ADLC set <id> metrics.review_findings <n>` and `metrics.review_fixed <n>`.
+`ADLC stage <id> review`, then spawn `janus:reviewer`, which sees the spec and the diff but not the implementer's report. Present the findings table, and under it, for each blocker and major finding, the lines it points at (from `changes.diff`) so the human judges it against the code. **Explain simpler** retells the review for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md). On approve, the follow-up asks which to fix: blockers and majors (recommended), all, none, or a list of IDs typed by the human. Record `ADLC set <id> metrics.review_findings <n>` and `metrics.review_fixed <n>`.
 If any are to be fixed, return to Implement → Test with those finding IDs. Then re-review while review rounds (`stages.review.visits`) are below `max_review_rounds`; after that, proceed with what remains, noted in the PR.
 
 ### 7. PR: gate `hard`
@@ -93,7 +93,7 @@ If any are to be fixed, return to Implement → Test with those finding IDs. The
 
 ## Pause
 
-When the human asks to pause or stop for now while a stage is running, finish or cancel the current hand-off, run `ADLC pause <id> --reason "<their words>"`, tell them `/adlc:run <id>` resumes it, and end. Closing the session pauses its working tasks automatically (a plugin hook). Tasks waiting at a gate stay "needs you".
+When the human asks to pause or stop for now while a stage is running, finish or cancel the current hand-off, run `ADLC pause <id> --reason "<their words>"`, tell them `/janus:run <id>` resumes it, and end. Closing the session pauses its working tasks automatically (a plugin hook). Tasks waiting at a gate stay "needs you".
 
 ## Resume
 
