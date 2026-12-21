@@ -804,13 +804,29 @@ poll().then(() => {
 });
 // Live updates: the server pushes "change" the moment a task file changes; the page then refetches.
 // The slow interval is only a safety net for when the stream is down (the browser reconnects it).
-let live = false, pendingPoll = null;
+// Only a visible tab holds the stream. A browser allows about six open connections to one host, and
+// every Explain simpler opens another dashboard tab: if hidden tabs kept their streams, the seventh
+// tab could not load anything. A tab that becomes visible again reconnects and refetches.
+let live = false, pendingPoll = null, events = null;
 function schedulePoll() { if (!pendingPoll) pendingPoll = setTimeout(() => { pendingPoll = null; poll(); }, 60); }
-const events = new EventSource("/api/events");
-events.addEventListener("change", schedulePoll);
-events.onopen = () => { live = true; render(); };
-events.onerror = () => { live = false; render(); };
-setInterval(poll, 15000);
+function connect() {
+  if (events) return;
+  events = new EventSource("/api/events");
+  events.addEventListener("change", schedulePoll);
+  events.onopen = () => { live = true; render(); };
+  events.onerror = () => { live = false; render(); };
+}
+function disconnect() {
+  if (!events) return;
+  events.close(); events = null; live = false;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) disconnect(); else { connect(); poll(); }
+});
+window.addEventListener("pagehide", disconnect);
+window.addEventListener("pageshow", () => { if (!document.hidden) { connect(); poll(); } });  // back from the page cache
+if (!document.hidden) connect();
+setInterval(() => { if (!document.hidden) poll(); }, 15000);
 setInterval(() => { if (lastFetch && !document.querySelector("dialog[open]")) render(); }, 1000);
 </script>
 </body>
