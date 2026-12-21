@@ -5,6 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Janus</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M10 57 V31 A22 22 0 0 1 54 31 V57' fill='none' stroke='%238a6a3a' stroke-width='4.5' stroke-linejoin='round'/%3E%3Cpath fill='%238a6a3a' d='M17 57 V31 A15 15 0 0 1 30.3 16.1 V57 Z M47 57 V31 A15 15 0 0 0 33.7 16.1 V57 Z'/%3E%3Cpath d='M5 59 H59' stroke='%238a6a3a' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<script>
+// Light or dark: the human's choice if they made one (the header button), else the system's.
+// Runs before the page is drawn, so it never flashes the wrong theme.
+const THEME_KEY = "janus-theme";
+const systemDark = matchMedia("(prefers-color-scheme: dark)");
+function savedTheme() { try { return localStorage.getItem(THEME_KEY); } catch { return null; } }
+function applyTheme() { document.documentElement.dataset.theme = savedTheme() || (systemDark.matches ? "dark" : "light"); }
+applyTheme();
+systemDark.addEventListener("change", () => { applyTheme(); syncThemeButton(); });
+</script>
 <style>
 .viz-root {
   color-scheme: light;
@@ -19,18 +29,18 @@
   --good: #0aac23; --good-text: #006c10; --warning: #fbb315; --critical: #dc3c3d;
   --on-warning: #0b0b0b;
 }
-@media (prefers-color-scheme: dark) {
-  :root:where(:not([data-theme="light"])) .viz-root {
-    color-scheme: dark;
-    --page: #0e0d0b; --surface-1: #1a1916;                /* basalt */
-    --text-primary: #efefef; --text-secondary: #9c9c9c;
-    --grid: #303030; --axis: #474747; --pending: #34312b;
-    --border: rgba(255,240,210,0.11); --hover: rgba(255,240,210,0.045);
-    --brand: #c9a46a; --brand-soft: rgba(201,164,106,0.13);
-    --series-1: #338ced; --series-2: #e76624;
-    --good-text: #53c556;
-  }
+:root[data-theme="dark"] .viz-root {  /* set by the script above: the human's choice, else the system's */
+  color-scheme: dark;
+  --page: #0e0d0b; --surface-1: #1a1916;                /* basalt */
+  --text-primary: #efefef; --text-secondary: #9c9c9c;
+  --grid: #303030; --axis: #474747; --pending: #34312b;
+  --border: rgba(255,240,210,0.11); --hover: rgba(255,240,210,0.045);
+  --brand: #c9a46a; --brand-soft: rgba(201,164,106,0.13);
+  --series-1: #338ced; --series-2: #e76624;
+  --good-text: #53c556;
 }
+#theme { display: inline-flex; align-items: center; padding: 5px 7px; }
+#theme svg { width: 16px; height: 16px; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 .viz-root {
@@ -315,6 +325,7 @@ pre .hunk { color: var(--text-secondary); display: block; }
     <div class="controls">
       <select id="proj" aria-label="Project"><option value="">All projects</option></select>
       <label><input type="checkbox" id="fin"> Show finished</label>
+      <button type="button" id="theme"></button>
     </div>
   </header>
 
@@ -343,6 +354,26 @@ let GATES = {};  // project path -> {stage: gate kind}
 let DATA = { projects: [] }, lastFetch = 0, open = new Set(), tableView = new Set();
 
 const $ = (s) => document.querySelector(s);
+
+// The theme button shows the theme it switches to: a moon in light mode, a sun in dark mode.
+const THEME_ICON = {
+  dark: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 14.5A8.5 8.5 0 0 1 9.5 3a8.5 8.5 0 1 0 11.5 11.5z"/></svg>',
+  light: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8"/></svg>',
+};
+function syncThemeButton() {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  const b = $("#theme");
+  b.innerHTML = THEME_ICON[next];
+  b.title = `Switch to ${next} mode`;
+  b.setAttribute("aria-label", b.title);
+}
+$("#theme").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  try { localStorage.setItem(THEME_KEY, next); } catch {}
+  applyTheme();
+  syncThemeButton();
+});
+syncThemeButton();
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const key = (t) => t.project_path + "|" + t.id;
 
