@@ -4,13 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Janus</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3Cpath id='f' d='M32 9.5 C37.5 9.5 41.5 12 42.8 16 C43.6 18.6 43.2 20.4 44 22 L48.6 28.2 C49.1 29 48.6 29.8 47.6 29.9 L45.4 30.2 L46.2 32.2 L45 33 L45.8 34.4 C46.1 35.6 45.3 36.4 44 36.6 L43.4 36.8 C44.6 38.4 45.6 40.6 45.2 43.4 C44.6 47 41.6 49.4 38.2 50.2 L37.6 54.5 L32 54.5 Z'/%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='29' fill='%23f5f2ea' stroke='%238a6a3a' stroke-width='5'/%3E%3Cg fill='%238a6a3a'%3E%3Cuse href='%23f'/%3E%3Cuse href='%23f' transform='translate(64 0) scale(-1 1)'/%3E%3C/g%3E%3C/svg%3E">
 <style>
 .viz-root {
   color-scheme: light;
-  --page: #f9f9f9; --surface-1: #ffffff;
+  --page: #f5f2ea; --surface-1: #ffffff;               /* travertine page, white chart cards */
   --text-primary: #191919; --text-secondary: #666666;
-  --grid: #e7e7e7; --axis: #c2c2c2; --pending: #e2e2e2;
-  --border: rgba(11,11,11,0.10); --hover: rgba(11,11,11,0.04);
+  --grid: #e7e7e7; --axis: #c2c2c2; --pending: #e4e0d6;
+  --border: rgba(60,40,10,0.13); --hover: rgba(60,40,10,0.045);
+  --brand: #8a6a3a; --brand-soft: rgba(138,106,58,0.12);  /* bronze: chrome only, never data */
+  --display: Optima, Candara, "Noto Sans", "Gill Sans", system-ui, sans-serif;
   --series-1: #257de0;  /* agent working */
   --series-2: #f47230;  /* waiting on human */
   --good: #0aac23; --good-text: #006c10; --warning: #fbb315; --critical: #dc3c3d;
@@ -19,10 +22,11 @@
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme="light"])) .viz-root {
     color-scheme: dark;
-    --page: #0b0b0b; --surface-1: #191919;
+    --page: #0e0d0b; --surface-1: #1a1916;                /* basalt */
     --text-primary: #efefef; --text-secondary: #9c9c9c;
-    --grid: #303030; --axis: #474747; --pending: #333333;
-    --border: rgba(255,255,255,0.10); --hover: rgba(255,255,255,0.04);
+    --grid: #303030; --axis: #474747; --pending: #34312b;
+    --border: rgba(255,240,210,0.11); --hover: rgba(255,240,210,0.045);
+    --brand: #c9a46a; --brand-soft: rgba(201,164,106,0.13);
     --series-1: #338ced; --series-2: #e76624;
     --good-text: #53c556;
   }
@@ -34,9 +38,12 @@ body { margin: 0; }
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
   padding: 24px clamp(16px, 4vw, 48px) 64px;
 }
-header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -0.01em; }
-h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 22px; }
+.brand { display: flex; align-items: center; gap: 12px; color: var(--brand); }
+.brand svg { width: 40px; height: 40px; }
+h1 { font: 600 24px/1 var(--display); margin: 0; letter-spacing: 0.28em; color: var(--text-primary); }
+.motto { font: italic 13px var(--display); color: var(--brand); letter-spacing: 0.08em; }
+h2 { font-family: var(--display); font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.14em;
      color: var(--text-secondary); margin: 28px 0 10px; }
 .muted { color: var(--text-secondary); }
 .controls { margin-left: auto; display: flex; gap: 14px; align-items: center; color: var(--text-secondary); }
@@ -44,6 +51,20 @@ select, button { font: inherit; color: inherit; background: var(--surface-1); bo
   border-radius: 6px; padding: 4px 8px; cursor: pointer; }
 .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; }
 
+/* the two faces: looking back | mark | looking ahead */
+.faces { display: grid; grid-template-columns: 1fr auto 1fr; align-items: stretch; gap: 0; padding: 0; overflow: hidden; }
+.face { padding: 14px 20px 16px; }
+.face h3 { margin: 0 0 10px; font: 600 11px var(--display); letter-spacing: 0.18em; text-transform: uppercase; color: var(--brand); }
+.face.back { text-align: right; } .face.back .tiles { justify-content: flex-end; }
+.face .tiles { display: flex; gap: 28px; flex-wrap: wrap; }
+.face .kpi { padding: 0; }
+.axis { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 0 18px;
+  border-left: 1px solid var(--border); border-right: 1px solid var(--border); background: var(--brand-soft); color: var(--brand); }
+.axis svg { width: 54px; height: 54px; }
+.axis span { font: 10px var(--display); letter-spacing: 0.2em; margin-top: 4px; }
+@media (max-width: 820px) { .faces { grid-template-columns: 1fr; } .face.back { text-align: left; } .face.back .tiles { justify-content: flex-start; } .axis { display: none; } }
+.closed { display: flex; align-items: center; gap: 10px; padding: 12px 16px; color: var(--text-secondary); }
+.closed svg { width: 18px; height: 18px; color: var(--brand); flex: none; }
 /* KPI tiles */
 .live { display: inline-flex; align-items: center; gap: 5px; color: var(--good-text); font-weight: 600; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
@@ -85,6 +106,9 @@ select, button { font: inherit; color: inherit; background: var(--surface-1); bo
 .pipe { display: flex; gap: 2px; }
 .seg { flex: 1; height: 10px; border-radius: 3px; background: var(--pending); position: relative; }
 .seg.done { background: var(--series-1); }
+.seg.gate::after { content: ""; position: absolute; right: -2px; top: -3px; width: 2px; height: 16px;
+  border-radius: 1px; background: var(--axis); }
+.seg.gate.passed::after { background: var(--brand); }
 .seg.inherited { background: repeating-linear-gradient(135deg, var(--series-1) 0 2px, transparent 2px 5px);
   opacity: 0.55; }
 .seg.cur-work { background: var(--series-1); animation: pulse 1.6s ease-in-out infinite; }
@@ -155,7 +179,7 @@ dialog.drawer::backdrop { background: rgba(0,0,0,0.30); }
 .toc a:hover { color: var(--text-primary); }
 #docs-main { overflow-y: auto; padding: 22px 36px 64px; }
 .doc-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
-.doc-head h1 { font-size: 22px; margin: 0; }
+.doc-head h1 { font: 600 22px var(--display); letter-spacing: 0.04em; margin: 0; }
 .md-body { max-width: 940px; font-size: 14px; line-height: 1.6; }
 .md-body h1 { font-size: 19px; margin: 22px 0 8px; }
 .md-body h2 { font-size: 16px; margin: 28px 0 8px; padding-top: 14px; border-top: 1px solid var(--grid);
@@ -217,8 +241,16 @@ pre .hunk { color: var(--text-secondary); display: block; }
 </head>
 <body>
 <div class="viz-root">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <path id="jface" d="M32 9.5 C37.5 9.5 41.5 12 42.8 16 C43.6 18.6 43.2 20.4 44 22 L48.6 28.2 C49.1 29 48.6 29.8 47.6 29.9 L45.4 30.2 L46.2 32.2 L45 33 L45.8 34.4 C46.1 35.6 45.3 36.4 44 36.6 L43.4 36.8 C44.6 38.4 45.6 40.6 45.2 43.4 C44.6 47 41.6 49.4 38.2 50.2 L37.6 54.5 L32 54.5 Z"/>
+  <g id="jbust"><use href="#jface"/><use href="#jface" transform="translate(64 0) scale(-1 1)"/></g>
+  <symbol id="jmark" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30.5" fill="none" stroke="currentColor" stroke-width="2.6"/>
+    <circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-width="0.8" stroke-dasharray="1.2 1.6"/>
+    <use href="#jbust" fill="currentColor"/></symbol>
+</defs></svg>
   <header>
-    <h1>Janus</h1>
+    <div class="brand"><svg aria-hidden="true"><use href="#jmark"/></svg><h1>JANUS</h1></div>
+    <span class="motto" title="look back, look forward">respice · prospice</span>
     <span class="muted" id="meta">loading…</span>
     <div class="controls">
       <select id="proj" aria-label="Project"><option value="">All projects</option></select>
@@ -226,7 +258,7 @@ pre .hunk { color: var(--text-secondary); display: block; }
     </div>
   </header>
 
-  <section class="kpis" id="kpis"></section>
+  <section class="card faces" id="kpis"></section>
   <div id="needs"></div>
   <div id="projects"></div>
   <div id="agg"></div>
@@ -243,6 +275,8 @@ const STAGES = ["intake","analysis","plan","implement","test","review","pr","clo
 const SHORT  = ["In","An","Pl","Im","Te","Re","PR","Cl"];
 const NAMES  = ["Intake","Analysis","Plan","Implement","Test","Review","PR","Close-out"];
 const FINAL  = new Set(["done","split","aborted"]);
+const ROMAN  = ["I","II","III","IV","V","VI","VII","VIII"];
+let GATES = {};  // project path -> {stage: gate kind}
 let DATA = { projects: [] }, lastFetch = 0, open = new Set(), tableView = new Set();
 
 const $ = (s) => document.querySelector(s);
@@ -300,6 +334,11 @@ function pipeline(t) {
       : t.status === "paused" ? " cur-paused"
       : (t.status === "awaiting-human" || t.status === "blocked") ? " cur-wait"
       : FINAL.has(t.status) ? " done" : " cur-work";
+    const gates = GATES[t.project_path] || {};
+    if (i < STAGES.length - 1 && gates[s] === "hard") {
+      cls += " gate";
+      if (t.status === "done" || i < cur) cls += " passed";
+    }
     return `<div class="${cls}" data-tip="stage" data-k="${esc(key(t))}" data-s="${s}"></div>`;
   }).join("");
   const labels = SHORT.map((l, i) => `<span class="${i === cur && !FINAL.has(t.status) ? "on" : ""}">${l}</span>`).join("");
@@ -378,7 +417,8 @@ function taskRow(t) {
   const { work, wait, st } = totals(t);
   const inStage = t.stage ? st[t.stage].work + st[t.stage].wait : 0;
   const sub = t.status === "awaiting-human" && t.gate?.question ? "Waiting on you: " + t.gate.question
-            : t.summary || (t.parent ? `Subtask of ${t.parent}` : t.source?.ref || "");
+            : t.summary || (t.parent ? `Subtask of ${t.parent}`
+              : t.source?.type === "github" ? `Issue #${t.source.ref}` : t.source?.ref || "");
   const isOpen = open.has(key(t));
   return `<div class="row" data-open="${esc(key(t))}" aria-expanded="${isOpen}">
       <span class="id">${esc(t.id)}</span>
@@ -412,20 +452,31 @@ function render() {
 
   $("#meta").innerHTML = (live ? `<span class="live"><span class="dot" style="background:var(--good)"></span>live</span> · ` : "") +
     `${DATA.projects.length} project${DATA.projects.length === 1 ? "" : "s"} · updated ${ago(new Date(lastFetch).toISOString())}`;
+  const oldestWait = needs.length ? dur((Date.now() - Date.parse(needs[0].since)) / 1000) : "–";
   $("#kpis").innerHTML = `
-    <div class="card kpi"><div class="l">In flight</div><div class="v">${inflight.length}${paused ? `<small>${paused} paused</small>` : ""}</div></div>
-    <div class="card kpi attn"><div class="l">Needs you</div><div class="v">${needs.length}${needs.length ? `<span class="badge warn" aria-hidden="true">!</span>` : ""}</div></div>
-    <div class="card kpi"><div class="l">Done, last 7 days</div><div class="v">${doneWeek.length}</div></div>
-    <div class="card kpi"><div class="l">Avg implementation loops</div><div class="v">${avgLoops}</div></div>
-    <div class="card kpi"><div class="l">Median cycle time</div><div class="v">${median}</div></div>`;
+    <div class="face back"><h3>◂ Looking back</h3><div class="tiles">
+      <div class="kpi"><div class="l">Median cycle time</div><div class="v">${median}</div></div>
+      <div class="kpi"><div class="l">Avg implementation loops</div><div class="v">${avgLoops}</div></div>
+      <div class="kpi"><div class="l">Done, last 7 days</div><div class="v">${doneWeek.length}</div></div>
+    </div></div>
+    <div class="axis" aria-hidden="true"><svg><use href="#jmark"/></svg><span>JANVS</span></div>
+    <div class="face ahead"><h3>Looking ahead ▸</h3><div class="tiles">
+      <div class="kpi attn"><div class="l">Needs you</div><div class="v">${needs.length}${needs.length ? `<span class="badge warn" aria-hidden="true">!</span>` : ""}</div></div>
+      <div class="kpi"><div class="l">In flight</div><div class="v">${inflight.length}${paused ? `<small>${paused} paused</small>` : ""}</div></div>
+      <div class="kpi"><div class="l">Longest wait</div><div class="v">${oldestWait}</div></div>
+    </div></div>`;
 
-  $("#needs").innerHTML = needs.length ? `<h2>Needs you</h2><div class="card list needs">` + needs.map(t =>
+  // The Temple of Janus: its doors stood open in war and were closed in peace.
+  $("#needs").innerHTML = !needs.length
+    ? (inflight.length ? `<div class="card closed" style="margin-top:16px"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 21V9a8 8 0 0 1 16 0v12h-2V9a6 6 0 0 0-5-5.9V21h-2V3.1A6 6 0 0 0 6 9v12z"/></svg>
+        <span><b style="font-family:var(--display);letter-spacing:.04em">The gates are closed.</b> Nothing is waiting on you; the agents are at work.</span></div>` : "")
+    : `<h2>Needs you · the gates are open</h2><div class="card list needs">` + needs.map(t =>
     `<div class="row" data-open="${esc(key(t))}">
       <span class="badge warn" aria-label="Needs your decision">!</span>
       <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${NAMES[STAGES.indexOf(t.stage)] || ""} ${t.gate?.kind ? "(" + esc(t.gate.kind) + " gate)" : ""}</div></div>
       <div class="q">${esc(t.gate?.question || "Run /janus:run " + t.id + " to continue")}</div>
       <div class="num">${dur((Date.now() - Date.parse(t.since)) / 1000)}<small>waiting</small></div>
-    </div>`).join("") + `</div>` : "";
+    </div>`).join("") + `</div>`;
 
   const vis = visibleTasks();
   const anyTasks = vis.some(p => p.tasks.length);
@@ -471,7 +522,9 @@ document.addEventListener("mousemove", (e) => {
   if (el.dataset.tip === "stage") {
     const t = findTask(el.dataset.k); if (!t) return;
     const s = el.dataset.s, st = liveStages(t)[s], i = STAGES.indexOf(s);
-    html = `<b>${NAMES[i]}${t.stages[s].inherited ? " (from parent)" : ""}</b>
+    const gk = (GATES[t.project_path] || {})[s];
+    html = `<b>${ROMAN[i]} · ${NAMES[i]}${t.stages[s].inherited ? " (from parent)" : ""}</b>
+      ${gk === "hard" ? `<div class="k"><span>Gate after this stage</span><span>you decide</span></div>` : ""}
       <div class="k"><span>Agent working</span><span>${dur(st.work)}</span></div>
       <div class="k"><span>Waiting on you</span><span>${dur(st.wait)}</span></div>
       <div class="k"><span>Visits</span><span>${st.visits}</span></div>
@@ -730,6 +783,7 @@ const deepLink = new URLSearchParams(location.search);
 async function poll() {
   try {
     const r = await fetch("/api/state"); DATA = await r.json(); lastFetch = Date.now();
+    GATES = Object.fromEntries(DATA.projects.map(p => [p.path, p.gates || {}]));
     const sel = $("#proj"), cur = sel.value;
     sel.innerHTML = `<option value="">All projects</option>` +
       DATA.projects.map(p => `<option value="${esc(p.path)}">${esc(p.name)}</option>`).join("");

@@ -94,6 +94,8 @@ def registry():
     return json.loads(f.read_text()).get("projects", []) if f.exists() else []
 
 
+DEFAULT_GATES = {"intake": "light", "analysis": "hard", "plan": "hard", "implement": "summary",
+                 "test": "escalate", "review": "hard", "pr": "hard", "closeout": "light"}
 POLL_S = 0.25        # how often the event stream checks for file changes
 HEARTBEAT_S = 15     # keeps idle connections from being dropped by the browser
 
@@ -142,8 +144,13 @@ def state():
                     st["artifacts"] = [x["name"] for x in docs]
                     st["docs"] = docs
                     tasks.append(st)
+        gates = dict(DEFAULT_GATES)
+        try:
+            gates.update(json.loads((root / ".adlc" / "config.json").read_text()).get("gates", {}))
+        except (OSError, json.JSONDecodeError):
+            pass
         projects.append({"name": p.get("name", root.name), "path": str(root),
-                         "missing": not root.exists(), "tasks": tasks})
+                         "missing": not root.exists(), "tasks": tasks, "gates": gates})
     return {"projects": projects}
 
 
