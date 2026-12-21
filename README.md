@@ -58,12 +58,16 @@ Nothing is written to GitHub before the gate that approved it.
 
 ## Dashboard
 
-- **Needs you:** tasks waiting on your decision, longest wait first, with the question being asked.
+- **Needs you:** tasks waiting on your decision, longest wait first, with the question being asked. **Decide** answers the gate right there: Approve (Continue at light gates), Explain simpler, Revise with feedback, or Abort (click twice). With Approve, type your answers to the follow-ups (the plan's decisions, which findings to fix); any you leave out take the recommended option. The documents drawer has the same button.
 - **Pipeline:** one row per task with an 8-stage strip and its status: agent working, needs you, paused, done.
 - **Metrics:** agent time vs time waiting on you per stage, implementation loops, test failures, revisions, and review findings fixed.
 - **Documents:** every artifact the agents wrote, in pipeline order, formatted, with chips for test results, review verdicts and severities, and a per-file diff viewer.
 
 It updates live: the server pushes a change the moment any task file changes.
+
+**Answering in the dashboard.** By default the session still asks each gate in the terminal, and picks up any gate you already answered in the dashboard instead of asking it. To answer only in the dashboard, set `gate_answers` to `dashboard`: the session then never asks, waits for your answers in the background, and keeps the agents busy meanwhile. You can still answer in the terminal ("approve T-003"). The first answer to a gate wins; a second one is refused.
+
+The server listens on localhost only. Its one write, answering a gate, goes through `adlc.py` and needs a token that the server puts into the page it serves, so other websites open in your browser cannot answer gates.
 
 ## What it writes
 
@@ -91,6 +95,7 @@ Edit `.adlc/config.json`, or run `python3 plugins/janus/scripts/adlc.py config-s
 | `branch_prefix` | `adlc/` | |
 | `worktree_root` | `~/.adlc/worktrees` | |
 | `gates.<stage>` | see the diagram | `hard`, `light`, `summary` or `escalate` |
+| `gate_answers` | `terminal` | `dashboard`: the session never asks gates and waits for dashboard answers |
 
 ## Layout
 

@@ -26,15 +26,33 @@ To run a hard or light gate:
 
 1. `ADLC await <id> --gate <hard|light|escalation> --question "<one line>" --artifact <file>`. This starts the human-wait clock and fingerprints the artifact.
 2. Present the artifact: its path plus a digest of at most 10 lines with the decisions the human is approving. Say they may edit the file before approving.
-3. Ask the **gate question alone**: one AskUserQuestion call holding only that one question. Its header is the task id and stage, at most 12 characters (`T-003 review`, `T-003 close`). When other gates are queued (see **Several tasks in one session**), end the question with them: "Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)".
+3. With `gate_answers` set to `dashboard` (`ADLC config`), do not ask: follow **Answers from the dashboard** below. Otherwise ask the **gate question alone**: one AskUserQuestion call holding only that one question. Its header is the task id and stage, at most 12 characters (`T-003 review`, `T-003 close`). When other gates are queued (see **Several tasks in one session**), end the question with them: "Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)".
    - **Hard gates** (Analysis, Plan, Review, PR) always offer exactly these four options, in this order: **Approve**, **Explain simpler**, **Revise** (the human's feedback goes in the note), **Abort**. Never rename, merge, drop or replace one of them, even when the artifact holds a choice (a proposed split, findings to fix, decisions D1…). That choice is a follow-up in step 4, or the human states it through Revise.
    - The question is a yes/no about the artifact: "Approve the T-012 analysis?", "Approve the T-012 review?". It never asks the follow-up ("Which findings should be fixed?", "Fix or proceed to PR?").
    - **Light gates** offer **Continue** and **Abort**.
 4. Only after **Approve**, ask the **follow-ups**, the questions whose answers matter only once the artifact is accepted: the plan's decisions (D1…), the analysis's open questions, and which review findings to fix. Ask them in a second AskUserQuestion call, one question per follow-up, each with the artifact's recommended option first. Explain simpler, Revise and Abort skip this step.
-5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback, or the follow-up answers>"`. If the human changed the artifact, `decide` records the approval as `edit` and says so: re-read the artifact before using it. After recording, write the follow-up answers into the artifact where its open choice was (e.g. "D2: 10 (chosen at plan gate)") so later stages read the settled version.
+5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback, or the follow-up answers>"`. If the human changed the artifact, `decide` records the approval as `edit` and says so: re-read the artifact before using it. If `decide` refuses because the gate was already answered, the human answered it in the dashboard: run `ADLC wait <id> --timeout 0` and follow that answer instead. After recording, write the follow-up answers into the artifact where its open choice was (e.g. "D2: 10 (chosen at plan gate)") so later stages read the settled version.
 6. On **revise**: re-run the stage's subagent with the feedback and the current artifact, then return to step 1. On **explain**: give the plain-language explanation (see below and [explain-simpler.md](explain-simpler.md)) and return to step 3, which again asks the gate question alone; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop.
 
 A stage is complete only when its gate decision is recorded. Only then enter the next stage.
+
+## Answers from the dashboard
+
+The dashboard's **Decide** button answers any open gate: Approve (Continue at light and escalation gates), Explain simpler, Revise with feedback, or Abort. It records the answer with `decide --by dashboard`. `ADLC wait <ids>` returns the dashboard answers this session has not picked up yet, as JSON (`id`, `stage`, `decision`, `note`), and marks them picked up. With `--timeout 0` it only checks; without it, it waits until one arrives.
+
+**Picking an answer up.** Act on it as if the human had chosen it at step 3:
+- **approve**: the note holds the human's answers to the follow-ups, in their words. Every follow-up the note leaves out takes the artifact's recommended option. Write the outcome into the artifact (e.g. "D2: 10 (recommended, approved in the dashboard)"), list in the chat which follow-ups took the recommended option, and go on from step 6.
+- **revise**, **abort**: as at step 6, with the note as the feedback.
+- **explain**: write the explanation (step 6), then `ADLC open-doc <id> <artifact>-explained.md` so it opens in the dashboard. The gate stays open.
+
+**`gate_answers: terminal`** (the default). Before asking each gate, run `ADLC wait <ids> --timeout 0` and pick up what it returns first: a gate answered in the dashboard is not asked again.
+
+**`gate_answers: dashboard`.** The session never asks a gate question. At step 3, say in one line that the gate is open in the dashboard (`T-003 review is waiting on you in the dashboard`). When no task can move without the human:
+1. Start `ADLC wait <ids>` with Bash `run_in_background`, unless one is already running for this session.
+2. End the turn with the open gates in one line each, oldest first (`ADLC gates <ids>`), and say they can also answer here ("approve T-003", "revise T-004: …").
+3. When the wait finishes, pick up each answer it printed, then continue: keep agents busy, and start a new wait when there is nothing else to do.
+
+An answer typed in the chat is recorded with `ADLC decide` as usual; for an approval, ask its follow-ups with AskUserQuestion, since the human is at the terminal. The running wait ignores answers given in the session.
 
 ## Subagent hand-off
 
@@ -59,7 +77,7 @@ Spawn the stage's subagent in the background, so other tasks can move while it w
 One session can drive several tasks: those named when it started, and any the human adds later ("also run T-004", "start #12"), each starting as in **Start**. Keep the list of this session's tasks; it is the `<ids>` below. Each task has its own branch, worktree and task dir, so their subagents can run at the same time. The human answers one question at a time, so their gates form a queue:
 
 1. **Keep agents busy first.** Whenever a task can move without the human (a stage to start, a subagent's report to record, a summary walkthrough, a test loop back to Implement), do that before asking anything. Start subagents in the background, never wait on one when another task has something to do.
-2. **Then ask the queue's next gate.** `ADLC gates <ids>` lists the open gates, longest wait first. Ask the first one by the gate protocol; the question names how many more are waiting and which.
+2. **Then ask the queue's next gate.** First pick up dashboard answers (`ADLC wait <ids> --timeout 0`, see **Answers from the dashboard**). `ADLC gates <ids>` then lists the open gates, longest wait first. Ask the first one by the gate protocol; the question names how many more are waiting and which. With `gate_answers: dashboard`, wait for the dashboard instead of asking.
 3. **After each answer**, record it with `ADLC decide`, start that task's next step (step 1), and only then ask the next gate. An **Explain simpler** answer keeps its gate first: after the explanation, ask the same gate again, before the others.
 4. When no gate is open and every task's subagent is running, say which tasks are running and what each is doing, and wait for their reports.
 
@@ -112,7 +130,7 @@ When the human asks to pause or stop for now while a stage is running, finish or
 
 ## Resume
 
-`ADLC show <id>` gives `stage`, `status` and `gate`.
+First run `ADLC wait <id> --timeout 0`: an answer given in the dashboard while no session was running is picked up as in **Answers from the dashboard**, and replaces the steps below. Otherwise `ADLC show <id>` gives `stage`, `status` and `gate`.
 - `awaiting-human`: re-present that stage's gate from step 2.
 - `working` or `paused`: re-run the current stage from its start. Its `ADLC stage` call restarts the clock.
 - `split`: list its children and ask which to run.

@@ -12,4 +12,4 @@ disable-model-invocation: true
    Then repeat step 1 until it prints `200` (a few seconds at most).
 3. `open http://localhost:4777` (on Linux, `xdg-open`).
 
-Tell the human the URL. The page updates live as tasks change and lists every project that has been set up with `/janus:run`. The server binds to localhost only and reads state without changing it.
+Tell the human the URL. The page updates live as tasks change and lists every project that has been set up with `/janus:run`. Each gate waiting on them has a **Decide** button. The server binds to localhost only; its one write, answering a gate, goes through `adlc.py` and needs the token the server puts into the page.

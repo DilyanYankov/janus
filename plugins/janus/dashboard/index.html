@@ -81,7 +81,28 @@ select, button { font: inherit; color: inherit; background: var(--surface-1); bo
 .badge.warn { background: var(--warning); color: var(--on-warning); }
 
 /* needs-you list */
-.needs .row { grid-template-columns: 28px minmax(180px, 2fr) minmax(200px, 3fr) 90px; }
+.needs .row { grid-template-columns: 28px minmax(180px, 2fr) minmax(200px, 3fr) 90px auto; }
+.decide-btn { background: var(--warning); color: var(--on-warning); border-color: transparent; font-weight: 600; padding: 5px 12px; }
+
+/* decision dialog */
+dialog.decide { width: min(560px, 94vw); padding: 0; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface-1); color: var(--text-primary); box-shadow: 0 20px 60px rgba(0,0,0,0.35); }
+dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
+.decide-in { padding: 20px 22px; display: grid; gap: 14px; }
+.decide-in .who { font-size: 12px; color: var(--text-secondary); }
+.decide-in .ques { font-size: 17px; font-weight: 600; line-height: 1.35; }
+.decide-in textarea { width: 100%; min-height: 84px; resize: vertical; font: inherit; color: inherit; background: var(--page);
+  border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; box-sizing: border-box; }
+.decide-in .hint { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+.decide-in .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.decide-in .acts button { padding: 7px 14px; font-weight: 600; }
+.decide-in .acts .primary { background: var(--good); border-color: var(--good); color: #fff; }
+.decide-in .acts .danger { color: var(--critical); border-color: color-mix(in srgb, var(--critical) 50%, transparent); }
+.decide-in .acts .danger.armed { background: var(--critical); color: #fff; }
+.decide-in .acts .spacer { flex: 1; }
+.decide-in .result { font-size: 13px; padding: 8px 10px; border-radius: 8px; }
+.decide-in .result.ok { background: color-mix(in srgb, var(--good) 14%, transparent); }
+.decide-in .result.err { background: color-mix(in srgb, var(--critical) 14%, transparent); }
 .q { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* task rows */
@@ -263,9 +284,11 @@ pre .hunk { color: var(--text-secondary); display: block; }
   <div id="tip" role="tooltip"></div>
   <dialog id="docs" class="drawer" aria-label="Task documents"><div class="drawer-in">
     <div class="drawer-head"><span id="docs-title"></span>
+      <button id="docs-decide" class="decide-btn" hidden>Decide</button>
       <button onclick="document.getElementById('docs').close()">Close</button></div>
     <div class="drawer-body"><nav id="docs-nav" aria-label="Documents"></nav><article id="docs-main"></article></div>
   </div></dialog>
+  <dialog id="decide" class="decide" aria-label="Answer a gate"><form method="dialog" class="decide-in" id="decide-form"></form></dialog>
 </div>
 
 <script>
@@ -474,6 +497,7 @@ function render() {
       <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${NAMES[STAGES.indexOf(t.stage)] || ""} ${t.gate?.kind ? "(" + esc(t.gate.kind) + " gate)" : ""}</div></div>
       <div class="q">${esc(t.gate?.question || "Run /janus:run " + t.id + " to continue")}</div>
       <div class="num">${dur((Date.now() - Date.parse(t.since)) / 1000)}<small>waiting</small></div>
+      ${t.gate ? `<button class="decide-btn" data-decide="${esc(key(t))}">Decide</button>` : "<span></span>"}
     </div>`).join("") + `</div>`;
 
   const vis = visibleTasks();
@@ -505,6 +529,8 @@ document.addEventListener("click", async (e) => {
   if (tb) { const id = tb.dataset.table; tableView.has(id) ? tableView.delete(id) : tableView.add(id); render(); return; }
   const ab = e.target.closest("[data-art]");
   if (ab) { const t = findTask(ab.dataset.k); if (t) openArtifact(t.project_path, t.id, ab.dataset.art); return; }
+  const db = e.target.closest("[data-decide]");
+  if (db) { const t = findTask(db.dataset.decide); if (t) openDecide(t); return; }
   if (e.target.closest(".detail")) return;
   const row = e.target.closest("[data-open]");
   if (row) { const k = row.dataset.open; open.has(k) ? open.delete(k) : open.add(k); render(); }
@@ -754,6 +780,7 @@ async function openArtifact(projectPath, id, name, keepScroll = false) {
   $("#docs-main").innerHTML = `<div class="doc-head"><h1>${esc(doc?.label || name)}</h1><span class="muted">${esc(name)}</span></div>
     <div class="md-body">${body}</div>`;
   $("#docs-main").scrollTop = keepScroll ? scroll : 0;
+  syncDrawerDecide();
   if (!$("#docs").open) $("#docs").showModal();
   const diagrams = [...$("#docs-main").querySelectorAll(".diagram")];
   if (!diagrams.length) return;
@@ -787,6 +814,83 @@ document.querySelectorAll("dialog.drawer").forEach(dlg => {
   });
 });
 
+// ---- gate decisions ----
+// The server put its token into this page; it accepts decisions only with it (see server.py).
+const TOKEN = "__JANUS_TOKEN__";
+const GATE_ACTIONS = {  // [decision, label, style] per gate kind, in the order the session offers them
+  hard: [["approve", "Approve", "primary"], ["explain", "Explain simpler", ""], ["revise", "Revise", ""], ["abort", "Abort", "danger"]],
+  light: [["approve", "Continue", "primary"], ["abort", "Abort", "danger"]],
+  escalation: [["approve", "Continue", "primary"], ["revise", "Revise", ""], ["abort", "Abort", "danger"]],
+};
+const NOTE_HINT = {
+  hard: "For Revise: what should change (required). For Approve: your answers to the follow-ups (the plan's decisions, open questions, which findings to fix). Any you leave out take the recommended option.",
+  light: "Optional note.",
+  escalation: "For Revise: what should change (required). For Continue: anything the agents should know.",
+};
+let deciding = null;  // the task the dialog is answering
+
+function syncDrawerDecide() {
+  const t = viewer.t, b = $("#docs-decide");
+  b.hidden = !(t && t.status === "awaiting-human" && t.gate);
+}
+$("#docs-decide").addEventListener("click", () => viewer.t && openDecide(viewer.t));
+
+function openDecide(t) {
+  // the same open gate again (back from reading its document): keep what was typed
+  if (deciding && key(deciding) === key(t) && deciding.gate.opened === t.gate.opened && $("#decide-note")) {
+    if (!$("#decide").open) $("#decide").showModal();
+    return;
+  }
+  deciding = t;
+  const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard";
+  const stage = NAMES[STAGES.indexOf(g.stage)] || g.stage;
+  $("#decide-form").innerHTML = `
+    <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(stage)} (${esc(g.kind)} gate) · ${esc(t.title)}</div>
+    <div class="ques">${esc(g.question || "Decide this gate")}</div>
+    ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
+    <div><textarea id="decide-note" placeholder="Note"></textarea><div class="hint">${esc(NOTE_HINT[kind])}</div></div>
+    <div class="acts">${GATE_ACTIONS[kind].map(([d, label, cls]) =>
+      `<button type="button" class="${cls}" data-act="${d}">${label}</button>`).join("")}
+      <span class="spacer"></span><button type="submit" value="cancel">Cancel</button></div>
+    <div class="result" id="decide-result" hidden></div>`;
+  if (!$("#decide").open) $("#decide").showModal();
+}
+
+$("#decide-form").addEventListener("click", async (e) => {
+  const read = e.target.closest("[data-read]");
+  if (read) {  // step aside to the drawer; its Decide button brings this dialog back as it was
+    $("#decide").close();
+    openArtifact(deciding.project_path, deciding.id, read.dataset.read);
+    return;
+  }
+  const b = e.target.closest("[data-act]");
+  if (!b || !deciding) return;
+  const decision = b.dataset.act, note = $("#decide-note").value.trim(), out = $("#decide-result");
+  const show = (ok, msg) => { out.hidden = false; out.className = "result " + (ok ? "ok" : "err"); out.textContent = msg; };
+  if (decision === "revise" && !note) { show(false, "Say what should change: Revise needs feedback."); $("#decide-note").focus(); return; }
+  if (decision === "abort" && !b.classList.contains("armed")) {  // a second click confirms
+    b.classList.add("armed"); b.textContent = `Abort ${deciding.id}: click again`; return;
+  }
+  b.closest(".acts").querySelectorAll("button").forEach(x => x.disabled = true);
+  try {
+    const r = await fetch("/api/decide", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-Janus-Token": TOKEN },
+      body: JSON.stringify({ project: deciding.project_path, id: deciding.id, decision, note, opened: deciding.gate.opened }) });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 403) throw new Error("The dashboard server restarted since this page loaded. Reload the page, then answer again.");
+    if (!r.ok) throw new Error(body.error || `failed (${r.status})`);
+    show(true, decision === "explain"
+      ? "Asked for a simpler explanation. It opens here when the session has written it."
+      : "Recorded. The session working on this task picks it up; if none is running, /janus:run " + deciding.id + " continues it.");
+    deciding = null;
+    setTimeout(() => { if ($("#decide").open) $("#decide").close(); }, 1600);
+    poll();
+  } catch (err) {
+    show(false, err.message);
+    b.closest(".acts").querySelectorAll("button").forEach(x => x.disabled = false);
+  }
+});
+
 // Deep link: /?project=<path>&task=<T-001>&art=<file> opens that artifact (used by /janus:run).
 const deepLink = new URLSearchParams(location.search);
 
@@ -804,7 +908,7 @@ async function poll() {
       const t = DATA.projects.flatMap(p => p.tasks).find(x => x.project_path === viewer.t.project_path && x.id === viewer.t.id);
       const d = t && (t.docs || []).find(x => x.name === viewer.name);
       if (d && d.mtime !== viewer.mtime) openArtifact(t.project_path, t.id, viewer.name, true);
-      else if (t) viewer.t = t;
+      else if (t) { viewer.t = t; syncDrawerDecide(); }
     }
     showRequested();
   } catch { $("#meta").textContent = "dashboard server unreachable"; }
