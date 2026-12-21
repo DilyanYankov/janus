@@ -117,7 +117,7 @@ def fingerprint():
     """Cheap signature of everything the dashboard shows: name, mtime and size of every task file.
     Only stats files, so checking it several times a second costs next to nothing."""
     sig = []
-    for f in (HOME / "registry.json", HOME / "open-request.json"):
+    for f in (HOME / "registry.json",):
         if f.exists():
             sig.append((f.name, f.stat().st_mtime_ns))
     for p in registry():
@@ -164,11 +164,7 @@ def state():
             pass
         projects.append({"name": p.get("name", root.name), "path": str(root),
                          "missing": not root.exists(), "tasks": tasks, "gates": gates})
-    try:  # the document `adlc.py open-doc` asked the dashboard to show
-        open_request = json.loads((HOME / "open-request.json").read_text())
-    except (OSError, json.JSONDecodeError):
-        open_request = None
-    return {"projects": projects, "open_request": open_request}
+    return {"projects": projects}
 
 
 class Handler(BaseHTTPRequestHandler):

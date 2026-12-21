@@ -1,7 +1,7 @@
 {
   "name": "janus",
   "displayName": "Janus: AI development life cycle",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Janus, the two-faced god of gates: runs a task through intake, analysis, plan, implement, test, review, PR and close-out, with subagents doing the work and a human deciding at every gate. Includes a live dashboard.",
   "author": {
     "name": "Dilyan Yankov"

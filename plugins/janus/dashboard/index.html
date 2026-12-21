@@ -961,7 +961,7 @@ async function barAct(t, act) {
   barArmed = null; barSending.add(sig); refreshBars();
   try {
     await sendDecision(t, act);
-    toast(`${t.id}: ` + (act === "explain" ? "asked for a simpler explanation. It opens in the drawer when it is written."
+    toast(`${t.id}: ` + (act === "explain" ? "asked for a simpler explanation. \"✓ Simpler explanation ready\" appears when it is written."
       : act === "abort" ? "aborted." : (t.gate.kind === "hard" ? "approved." : "continuing.")) , true);
     await poll();
   } catch (err) { toast(`${t.id}: ${err.message}`, false); }
@@ -1108,7 +1108,7 @@ $("#decide-form").addEventListener("click", async (e) => {
     const id = deciding.id, light = deciding.gate.kind !== "hard";
     deciding = null;
     $("#decide").close();
-    toast(`${id}: ` + (decision === "explain" ? "asked for a simpler explanation. It opens in the drawer when it is written."
+    toast(`${id}: ` + (decision === "explain" ? "asked for a simpler explanation. \"✓ Simpler explanation ready\" appears when it is written."
       : decision === "abort" ? "aborted." : decision === "revise" ? "sent back for revision."
       : light ? "continuing." : "approved."), true);
     poll();
@@ -1137,21 +1137,9 @@ async function poll() {
       if (d && d.mtime !== viewer.mtime) openArtifact(t.project_path, t.id, viewer.name, true);
       else if (t) { viewer.t = t; syncDrawerDecide(); }
     }
-    showRequested();
   } catch { $("#meta").textContent = "dashboard server unreachable"; }
 }
 
-// `adlc.py open-doc` (Explain simpler) asks for a document and brings a dashboard tab to the front.
-// The visible tab opens it, once across all tabs; a request older than two minutes is ignored, so a
-// tab shown later does not jump to a stale document.
-const SEEN_KEY = "janus-open-request";
-function showRequested() {
-  const r = DATA.open_request;
-  if (!r || document.hidden || localStorage.getItem(SEEN_KEY) === r.id) return;
-  localStorage.setItem(SEEN_KEY, r.id);
-  if (Date.now() / 1000 - r.t > 120) return;
-  openArtifact(r.project, r.task, r.art);
-}
 poll().then(() => {
   if (deepLink.get("task") && deepLink.get("art")) {
     openArtifact(deepLink.get("project"), deepLink.get("task"), deepLink.get("art"));
