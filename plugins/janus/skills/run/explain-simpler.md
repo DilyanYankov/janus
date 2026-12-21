@@ -88,8 +88,7 @@ flowchart LR
 ```
 ````
 
-If the dashboard is running (`curl -s -o /dev/null -w "%{http_code}" http://localhost:4777/api/state` prints `200`), open the drawn version:
-`open "http://localhost:4777/?project=<url-encoded project root>&task=<id>&art=<artifact>-explained.md"`.
+Show the drawn version in the dashboard: `ADLC open-doc <id> <artifact>-explained.md`. It opens the document in a dashboard tab that is already open and brings that tab to the front (Safari or Chrome on macOS), and opens a new tab only when there is none. If it says the dashboard is not running, carry on: the chat shows the text diagram.
 
 ## 4. Show it and ask again
 
