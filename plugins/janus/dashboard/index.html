@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Janus</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3Cpath id='f' d='M32 9.5 C37.5 9.5 41.5 12 42.8 16 C43.6 18.6 43.2 20.4 44 22 L48.6 28.2 C49.1 29 48.6 29.8 47.6 29.9 L45.4 30.2 L46.2 32.2 L45 33 L45.8 34.4 C46.1 35.6 45.3 36.4 44 36.6 L43.4 36.8 C44.6 38.4 45.6 40.6 45.2 43.4 C44.6 47 41.6 49.4 38.2 50.2 L37.6 54.5 L32 54.5 Z'/%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='29' fill='%23f5f2ea' stroke='%238a6a3a' stroke-width='5'/%3E%3Cg fill='%238a6a3a'%3E%3Cuse href='%23f'/%3E%3Cuse href='%23f' transform='translate(64 0) scale(-1 1)'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M10 57 V31 A22 22 0 0 1 54 31 V57' fill='none' stroke='%238a6a3a' stroke-width='4.5' stroke-linejoin='round'/%3E%3Cpath fill='%238a6a3a' d='M17 57 V31 A15 15 0 0 1 30.3 16.1 V57 Z M47 57 V31 A15 15 0 0 0 33.7 16.1 V57 Z'/%3E%3Cpath d='M5 59 H59' stroke='%238a6a3a' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>
 .viz-root {
   color-scheme: light;
@@ -305,14 +305,12 @@ pre .hunk { color: var(--text-secondary); display: block; }
 <body>
 <div class="viz-root">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
-  <path id="jface" d="M32 9.5 C37.5 9.5 41.5 12 42.8 16 C43.6 18.6 43.2 20.4 44 22 L48.6 28.2 C49.1 29 48.6 29.8 47.6 29.9 L45.4 30.2 L46.2 32.2 L45 33 L45.8 34.4 C46.1 35.6 45.3 36.4 44 36.6 L43.4 36.8 C44.6 38.4 45.6 40.6 45.2 43.4 C44.6 47 41.6 49.4 38.2 50.2 L37.6 54.5 L32 54.5 Z"/>
-  <g id="jbust"><use href="#jface"/><use href="#jface" transform="translate(64 0) scale(-1 1)"/></g>
-  <symbol id="jmark" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30.5" fill="none" stroke="currentColor" stroke-width="2.6"/>
-    <circle cx="32" cy="32" r="27" fill="none" stroke="currentColor" stroke-width="0.8" stroke-dasharray="1.2 1.6"/>
-    <use href="#jbust" fill="currentColor"/></symbol>
+  <!-- the gate of Janus: shut in peace, open in war. Open here while a gate waits on the human. -->
+  <symbol id="jmark" viewBox="0 0 64 64"><path d="M10 57 V31 A22 22 0 0 1 54 31 V57" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linejoin="round"/><path fill="currentColor" d="M17 57 V31 A15 15 0 0 1 30.3 16.1 V57 Z M47 57 V31 A15 15 0 0 0 33.7 16.1 V57 Z"/><path d="M5 59 H59" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></symbol>
+  <symbol id="jmark-open" viewBox="0 0 64 64"><path d="M10 57 V31 A22 22 0 0 1 54 31 V57" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linejoin="round"/><path d="M5 59 H59" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path fill="currentColor" d="M17 57 V31 L24.5 35 V53.5 Z M47 57 V31 L39.5 35 V53.5 Z"/></symbol>
 </defs></svg>
   <header>
-    <div class="brand"><svg aria-hidden="true"><use href="#jmark"/></svg><h1>JANUS</h1></div>
+    <div class="brand"><svg aria-hidden="true"><use id="brand-mark" href="#jmark"/></svg><h1>JANUS</h1></div>
     <span class="muted" id="meta">loading…</span>
     <div class="controls">
       <select id="proj" aria-label="Project"><option value="">All projects</option></select>
@@ -520,12 +518,24 @@ function visibleTasks() {
     .map(p => ({ ...p, tasks: p.tasks.filter(t => fin || !FINAL.has(t.status)) }));
 }
 
+// The logo's doors stand open while a gate waits on you, in the header, the bar and the tab icon.
+let markShown = "#jmark";
+function setMark(id) {
+  if (id === markShown) return id;
+  markShown = id;
+  $("#brand-mark").setAttribute("href", id);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${$(id).innerHTML}</svg>`.replaceAll("currentColor", "#8a6a3a");
+  document.querySelector('link[rel="icon"]').href = "data:image/svg+xml," + encodeURIComponent(svg);
+  return id;
+}
+
 function render() {
   const all = DATA.projects.flatMap(p => p.tasks);
   const inflight = all.filter(t => !FINAL.has(t.status));
   const needs = inflight.filter(t => (t.status === "awaiting-human" || t.status === "blocked") && !explaining(t)?.picked)
     .sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
   const paused = inflight.filter(t => t.status === "paused").length;
+  const mark = setMark(needs.length ? "#jmark-open" : "#jmark");
   const weekAgo = Date.now() - 7 * 86400e3;
   const finished = all.filter(t => t.status === "done" && !(t.children || []).length);  // split parents carry no work of their own
   const doneWeek = finished.filter(t => Date.parse(t.finished_at) >= weekAgo);
@@ -542,7 +552,7 @@ function render() {
       <div class="kpi"><div class="l">Avg implementation loops</div><div class="v">${avgLoops}</div></div>
       <div class="kpi"><div class="l">Done, last 7 days</div><div class="v">${doneWeek.length}</div></div>
     </div></div>
-    <div class="axis" aria-hidden="true"><svg><use href="#jmark"/></svg><span>JANVS</span></div>
+    <div class="axis" aria-hidden="true"><svg><use href="${mark}"/></svg><span>JANVS</span></div>
     <div class="face ahead"><h3>Looking ahead ▸</h3><div class="tiles">
       <div class="kpi attn"><div class="l">Needs you</div><div class="v">${needs.length}${needs.length ? `<span class="badge warn" aria-hidden="true">!</span>` : ""}</div></div>
       <div class="kpi"><div class="l">In flight</div><div class="v">${inflight.length}${paused ? `<small>${paused} paused</small>` : ""}</div></div>
