@@ -1,10 +1,17 @@
 # Explain simpler
 
-The human chose **Explain simpler** at the Plan or Review gate. Retell the gate's artifact (`plan.md` or `review.md`) so that someone who has not read the code understands it. The artifact itself stays unchanged.
+The human chose **Explain simpler** at a hard gate (Analysis, Plan, Review or PR). Retell the gate's artifact (`analysis.md`, `plan.md`, `review.md` or `pr.md`) so that someone who has not read the code understands it. The artifact itself stays unchanged.
 
 Use everyday words. When a technical term is unavoidable, define it in a few words the first time. Each further **Explain simpler** goes one level plainer, with an example or analogy, and a simpler picture.
 
 ## 1. Write the explanation
+
+### At the Analysis gate
+- **The task:** what is being asked for and why, in two or three sentences, as the person who filed it would put it.
+- **What "done" means:** each acceptance criterion as one plain line describing what someone could see or check.
+- **The picture:** a text diagram (step 2) of the parts of the system the task touches.
+- **Risks and open questions:** each as one plain sentence. For an open question, add the suggested default and what changes if the human chooses differently.
+- **The split**, when one is proposed: why one change would be too big, and each subtask in one sentence, in the order they would ship.
 
 ### At the Plan gate
 - **The problem:** one or two sentences on what goes wrong today, as a user of the software would notice it.
@@ -26,12 +33,20 @@ Use everyday words. When a technical term is unavoidable, define it in a few wor
   Minors and nits follow as one plain line each.
 - **The recommendation:** which findings to fix, and why those and not the rest.
 
+### At the PR gate
+- **What this PR does:** one or two sentences on what a user of the software gets from it.
+- **What changed:** one plain line per area, in the order a reader should look at them.
+- **How it was checked:** the tests in everyday words (how many, and what they prove), and what the review found and what was done about it.
+- **What is left:** remaining findings, follow-up issues, and anything a reviewer of the PR should look at closely.
+- **The picture:** a text diagram (step 2) of the flow after the change.
+
 ## 2. Draw the picture
 
 A box-and-arrow diagram, in a plain code block, of the flow the artifact concerns. It shows how data or control moves through the parts involved, from what the user does to what they see.
 
 - A box is a part of the system, named in plain words ("Read item text"), not by file or function name.
-- Plan: mark each changed box with `*` and each new box with `+`. When the plan changes behavior, draw **Now** above **After**; when it only adds something, draw **After** alone.
+- Analysis: mark each part the task touches with `*`. For a proposed split, draw the subtasks instead: one box each, with arrows showing which must land first.
+- Plan and PR: mark each changed box with `*` and each new box with `+`. When the change alters behavior, draw **Now** above **After**; when it only adds something, draw **After** alone.
 - Review: draw the flow as it is after the change, and mark each finding on the box where it lives, as `!F1`. Blockers and majors get their severity in capitals (`!F1 MAJOR`).
 - Add a one-line legend under the diagram.
 - At most about 8 boxes and 70 characters wide, so it fits a terminal. Leave out parts the artifact does not touch, except one box on each side for context.
@@ -61,7 +76,7 @@ Review example:
 
 ## 3. Save it, and open the drawn version
 
-Write the whole explanation to `plan-explained.md` or `review-explained.md` in the task dir, replacing any earlier one. Under the text diagram, add the same picture as a Mermaid flowchart. Changed, new and finding boxes get a class, so the dashboard draws them highlighted:
+Write the whole explanation to `<artifact>-explained.md` in the task dir (`analysis-explained.md`, `plan-explained.md`, `review-explained.md` or `pr-explained.md`), replacing any earlier one. Under the text diagram, add the same picture as a Mermaid flowchart. Changed, new and finding boxes get a class, so the dashboard draws them highlighted:
 
 ````markdown
 ```mermaid
@@ -74,8 +89,8 @@ flowchart LR
 ````
 
 If the dashboard is running (`curl -s -o /dev/null -w "%{http_code}" http://localhost:4777/api/state` prints `200`), open the drawn version:
-`open "http://localhost:4777/?project=<url-encoded project root>&task=<id>&art=<plan|review>-explained.md"`.
+`open "http://localhost:4777/?project=<url-encoded project root>&task=<id>&art=<artifact>-explained.md"`.
 
 ## 4. Show it and ask again
 
-In the chat, show the explanation with the text diagram, and link the saved file. Then ask the gate question again, alone. Follow-ups (the plan's decisions, which findings to fix) come only after the human approves.
+In the chat, show the explanation with the text diagram, and link the saved file. Then ask the gate question again, alone. Follow-ups (the analysis's open questions, the plan's decisions, which findings to fix) come only after the human approves.

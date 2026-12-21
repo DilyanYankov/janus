@@ -19,14 +19,16 @@ from urllib.parse import parse_qs, urlparse
 HERE = pathlib.Path(__file__).resolve().parent
 HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
 ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "test-report.md",
-             "review.md", "pr.md", "closeout.md", "changes.diff", "plan-explained.md", "review-explained.md"}
+             "review.md", "pr.md", "closeout.md", "changes.diff", "analysis-explained.md", "plan-explained.md",
+             "review-explained.md", "pr-explained.md"}
 TASK_ID = re.compile(r"^T-\d+$")
 # pipeline order and the label each artifact gets in the viewer
-DOC_ORDER = ["task.md", "analysis.md", "plan.md", "plan-explained.md", "impl-report.md", "changes.diff",
-             "test-report.md", "review.md", "review-explained.md", "pr.md", "closeout.md"]
-DOC_LABELS = {"task.md": "Task", "analysis.md": "Analysis", "plan.md": "Plan", "plan-explained.md": "Plan, simply",
+DOC_ORDER = ["task.md", "analysis.md", "analysis-explained.md", "plan.md", "plan-explained.md", "impl-report.md", "changes.diff",
+             "test-report.md", "review.md", "review-explained.md", "pr.md", "pr-explained.md", "closeout.md"]
+DOC_LABELS = {"task.md": "Task", "analysis.md": "Analysis", "analysis-explained.md": "Analysis, simply", "plan.md": "Plan", "plan-explained.md": "Plan, simply",
               "impl-report.md": "Implementation", "changes.diff": "Changes", "test-report.md": "Tests",
               "review.md": "Review", "review-explained.md": "Review, simply", "pr.md": "Pull request",
+              "pr-explained.md": "Pull request, simply",
               "closeout.md": "Close-out"}
 M = re.M
 

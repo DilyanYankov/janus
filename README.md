@@ -12,7 +12,7 @@ intake → analysis → plan → implement → test → review → PR → close-
 
 | Gate | What happens |
 |---|---|
-| **HARD** | Stops until you choose **Approve**, **Revise** (with feedback) or **Abort**. Edit the document before approving and Janus notices and uses your version. Plan and Review also offer **Explain simpler**. |
+| **HARD** | Stops until you choose **Approve**, **Explain simpler**, **Revise** (with feedback) or **Abort**. Edit the document before approving and Janus notices and uses your version. |
 | light | One-question confirmation |
 | summary | Shows each changed file's diff with what changed, why, the approach and the risk, then continues |
 | loop | Test failures go back to Implement automatically, up to `max_test_loops`, then ask you |
@@ -39,7 +39,7 @@ In the repo you want to work on:
 
 To resume a task, in any session, run `/janus:run T-002`. Run several tasks in parallel from separate Claude Code sessions: each task gets its own branch and git worktree.
 
-**Explain simpler** (Plan and Review gates) retells the plan or the review in plain language, with a box-and-arrow picture of the flow: changed parts for a plan, finding locations for a review. It is saved as `plan-explained.md` or `review-explained.md`, and the dashboard draws the picture as a flowchart.
+**Explain simpler**, at every hard gate, retells the analysis, plan, review or PR in plain language, with a box-and-arrow picture: the parts a task touches (or its subtasks), what a plan or PR changes, or where review findings sit. It is saved as `<artifact>-explained.md`, and the dashboard draws the picture as a flowchart.
 
 A task is **Paused** when nobody is working on it: you closed its session mid-stage (a plugin hook pauses it), you said "pause", or it is a subtask from a split that has not been started. A paused task's clock stops. Tasks waiting at a gate stay **Needs you**.
 

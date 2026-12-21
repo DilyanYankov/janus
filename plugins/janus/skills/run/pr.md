@@ -36,7 +36,7 @@ When the task source is GitHub, add `Closes #<n>` to the Summary.
 Write the commit message as a conventional subject line plus a body summarizing the change.
 
 ## 3. Gate: hard
-Run the gate protocol on `pr.md`. Present the title, the commit message, the overview from `ADLC diff <id> --stat`, and a link to `changes.diff` in the task dir: the exact change that will be pushed.
+Run the gate protocol on `pr.md`. Present the title, the commit message, the overview from `ADLC diff <id> --stat`, and a link to `changes.diff` in the task dir: the exact change that will be pushed. **Explain simpler** retells the PR in plain language, without changing it. Follow [explain-simpler.md](explain-simpler.md).
 
 ## 4. Ship, only after approval
 ```bash

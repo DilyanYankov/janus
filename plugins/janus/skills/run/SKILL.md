@@ -26,7 +26,7 @@ To run a hard or light gate:
 
 1. `ADLC await <id> --gate <hard|light|escalation> --question "<one line>" --artifact <file>`. This starts the human-wait clock and fingerprints the artifact.
 2. Present the artifact: its path plus a digest of at most 10 lines with the decisions the human is approving. Say they may edit the file before approving.
-3. Ask the **gate question alone**: one AskUserQuestion call holding only that one question. Hard gates offer **Approve**, **Revise** (the human's feedback goes in the note) and **Abort**. The Plan and Review gates add **Explain simpler**. Light gates offer **Continue** and **Abort**.
+3. Ask the **gate question alone**: one AskUserQuestion call holding only that one question. Hard gates offer **Approve**, **Revise** (the human's feedback goes in the note) and **Abort**. Every hard gate also offers **Explain simpler**. Light gates offer **Continue** and **Abort**.
 4. Only after **Approve**, ask the **follow-ups**, the questions whose answers matter only once the artifact is accepted: the plan's decisions (D1…), the analysis's open questions, and which review findings to fix. Ask them in a second AskUserQuestion call, one question per follow-up, each with the artifact's recommended option first. Explain simpler, Revise and Abort skip this step.
 5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback, or the follow-up answers>"`. If the human changed the artifact, `decide` records the approval as `edit` and says so: re-read the artifact before using it. After recording, write the follow-up answers into the artifact where its open choice was (e.g. "D2: 10 (chosen at plan gate)") so later stages read the settled version.
 6. On **revise**: re-run the stage's subagent with the feedback and the current artifact, then return to step 1. On **explain**: give the plain-language explanation (see below and [explain-simpler.md](explain-simpler.md)) and return to step 3, which again asks the gate question alone; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop.
@@ -57,7 +57,7 @@ Spawn the stage's subagent (`janus:analyst`, `janus:planner`, `janus:implementer
 After import, present `task.md` (title, body digest, source). Gate: is this the task, and was it captured correctly? How each source behaves, including what it writes back, is in [intake-sources.md](intake-sources.md).
 
 ### 2. Analysis: gate `hard`
-`ADLC stage <id> analysis`, then spawn `janus:analyst`. Present type, size, acceptance criteria, open questions and any proposed split. Then `ADLC set <id> type <type>`.
+`ADLC stage <id> analysis`, then spawn `janus:analyst`. Present type, size, acceptance criteria, open questions and any proposed split. **Explain simpler** retells the analysis in plain language, without changing it. Follow [explain-simpler.md](explain-simpler.md). Then `ADLC set <id> type <type>`.
 If the human approves a **split**: for each subtask, write its spec to a temp file and run `ADLC create --title "<t>" --body-file <f> --parent <id> --type <type> --start-stage plan`. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
 
 ### 3. Plan: gate `hard`
