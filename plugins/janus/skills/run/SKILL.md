@@ -7,7 +7,7 @@ disable-model-invocation: true
 
 # Janus run
 
-You are the **orchestrator** of one task's life cycle. Stage work happens in subagents; you own the state, the gates and the hand-offs. The human is in the loop at every gate: you never decide on their behalf.
+You are the **orchestrator** of one or more tasks' life cycles. Stage work happens in subagents; you own the state, the gates and the hand-offs. With several tasks, follow **Several tasks in one session** below. The human is in the loop at every gate: you never decide on their behalf.
 
 `ADLC` below means `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/adlc.py`, run from the project root. It is the only writer of task state; every stage entry, gate and test result goes through it, because the dashboard's metrics are computed from its event log. Run `ADLC --help` for flags.
 
@@ -26,7 +26,7 @@ To run a hard or light gate:
 
 1. `ADLC await <id> --gate <hard|light|escalation> --question "<one line>" --artifact <file>`. This starts the human-wait clock and fingerprints the artifact.
 2. Present the artifact: its path plus a digest of at most 10 lines with the decisions the human is approving. Say they may edit the file before approving.
-3. Ask the **gate question alone**: one AskUserQuestion call holding only that one question.
+3. Ask the **gate question alone**: one AskUserQuestion call holding only that one question. Its header is the task id and stage, at most 12 characters (`T-003 review`, `T-003 close`). When other gates are queued (see **Several tasks in one session**), end the question with them: "Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)".
    - **Hard gates** (Analysis, Plan, Review, PR) always offer exactly these four options, in this order: **Approve**, **Explain simpler**, **Revise** (the human's feedback goes in the note), **Abort**. Never rename, merge, drop or replace one of them, even when the artifact holds a choice (a proposed split, findings to fix, decisions D1…). That choice is a follow-up in step 4, or the human states it through Revise.
    - The question is a yes/no about the artifact: "Approve the T-012 analysis?", "Approve the T-012 review?". It never asks the follow-up ("Which findings should be fixed?", "Fix or proceed to PR?").
    - **Light gates** offer **Continue** and **Abort**.
@@ -38,12 +38,12 @@ A stage is complete only when its gate decision is recorded. Only then enter the
 
 ## Subagent hand-off
 
-Spawn the stage's subagent (`janus:analyst`, `janus:planner`, `janus:implementer`, `janus:tester`, `janus:reviewer`) with a prompt holding: the absolute task dir, the absolute worktree path and `base_sha` (from Plan onward), the project root, the test command if known, and any human feedback or loop input. Subagents write their artifact and return a short report. A report starting with `ESCALATE:` opens an escalation gate (below).
+Spawn the stage's subagent in the background, so other tasks can move while it works. Spawn (`janus:analyst`, `janus:planner`, `janus:implementer`, `janus:tester`, `janus:reviewer`) with a prompt holding: the absolute task dir, the absolute worktree path and `base_sha` (from Plan onward), the project root, the test command if known, and any human feedback or loop input. Subagents write their artifact and return a short report. A report starting with `ESCALATE:` opens an escalation gate (below).
 
 ## Start
 
 1. If `.adlc/config.json` is missing, ask the human for the task source (local inbox folder, or this repo's GitHub issues), then run `ADLC init` (add `--source github` for issues) and show them the result.
-2. With a task id argument: `ADLC show <id>` and resume (see **Resume**).
+2. With task id arguments (`/janus:run T-002`, or several: `/janus:run T-002 T-003`): `ADLC show <id>` for each and resume it (see **Resume**).
    With a file or issue-number argument: `ADLC intake-import <ref>`.
    With no argument: gather the candidates, `ADLC list --json` (in-flight tasks; read each one's `task.md`) and `ADLC intake-list` (new inbox files or open issues, each with its `body`), and ask which to work on. Build the **task menu** like this:
    - When there are more than 4 candidates, first print the full numbered list in the chat: ref, title, and a one-line summary of each.
@@ -53,6 +53,17 @@ Spawn the stage's subagent (`janus:analyst`, `janus:planner`, `janus:implementer
      - **preview**: the task's text, trimmed to about 25 lines, so the human can read it before choosing.
    - The human picks a candidate that did not fit in the menu by typing its ref in "Other". If they paste a new task there instead, create it with `ADLC create --title … --body-file …`.
    - If both lists are empty, say where tasks come from and stop.
+
+## Several tasks in one session
+
+One session can drive several tasks: those named when it started, and any the human adds later ("also run T-004", "start #12"), each starting as in **Start**. Keep the list of this session's tasks; it is the `<ids>` below. Each task has its own branch, worktree and task dir, so their subagents can run at the same time. The human answers one question at a time, so their gates form a queue:
+
+1. **Keep agents busy first.** Whenever a task can move without the human (a stage to start, a subagent's report to record, a summary walkthrough, a test loop back to Implement), do that before asking anything. Start subagents in the background, never wait on one when another task has something to do.
+2. **Then ask the queue's next gate.** `ADLC gates <ids>` lists the open gates, longest wait first. Ask the first one by the gate protocol; the question names how many more are waiting and which.
+3. **After each answer**, record it with `ADLC decide`, start that task's next step (step 1), and only then ask the next gate. An **Explain simpler** answer keeps its gate first: after the explanation, ask the same gate again, before the others.
+4. When no gate is open and every task's subagent is running, say which tasks are running and what each is doing, and wait for their reports.
+
+Present one task at a time: before each gate, show that task's id and title with its artifact, so answers never mix tasks. Revise and abort affect only that task. Pausing pauses only the tasks the human names; "pause everything" pauses each of them. When every task is done, aborted or paused, give a one-line summary per task and end.
 
 ## Stages
 

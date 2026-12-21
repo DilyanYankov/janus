@@ -228,7 +228,8 @@ def derive(root, tid):
         elif kind == "await":
             st["status"], st["mode"] = "awaiting-human", "wait"
             st["gate"] = {"stage": st["stage"], "kind": ev.get("gate"), "question": ev.get("question", ""),
-                          "artifact": ev.get("artifact"), "artifact_sha": ev.get("artifact_sha")}
+                          "artifact": ev.get("artifact"), "artifact_sha": ev.get("artifact_sha"),
+                          "opened": ev["t"]}
         elif kind == "decision":
             dec = ev["decision"]
             st["decisions"].append({"t": ev["t"], "stage": st["stage"], "decision": dec,
@@ -805,6 +806,34 @@ def cmd_show(a):
     print(json.dumps(st, indent=2))
 
 
+def cmd_gates(a):
+    """Open gates, longest wait first: the session's gate queue."""
+    root = project_root(a.project)
+    ids = a.ids or [st["id"] for st in all_states(root)]
+    now = dt.datetime.now(dt.timezone.utc)
+    rows = []
+    for tid in ids:
+        task_dir(root, tid)
+        st = derive(root, tid)
+        g = st.get("gate")
+        if st["status"] != "awaiting-human" or not g:
+            continue
+        opened = g.get("opened") or st["since"] or st["updated_at"]
+        rows.append({"id": tid, "title": st["title"], "stage": g["stage"], "gate": g["kind"],
+                     "question": g["question"], "artifact": g.get("artifact"), "opened": opened,
+                     "waiting_s": int((now - parse_t(opened)).total_seconds())})
+    rows.sort(key=lambda r: r["opened"])
+    if a.json:
+        print(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        print("no open gates")
+        return
+    for n, r in enumerate(rows):
+        print(f"{'next' if n == 0 else '    '}  {r['id']:<6} {r['stage']:<9} {r['gate']:<10} "
+              f"waiting {_fmt_secs(r['waiting_s']):>6}  {r['question']}")
+
+
 def cmd_list(a):
     roots = [pathlib.Path(p["path"]) for p in load_registry()["projects"]] if a.all \
         else [project_root(a.project)]
@@ -940,6 +969,11 @@ def main():
     s.add_argument("name", help="document in the task dir, e.g. plan-explained.md")
     s.add_argument("--port", type=int, default=4777)
     s.set_defaults(fn=cmd_open_doc)
+
+    s = sub.add_parser("gates", help="open gates, longest wait first (the session's gate queue)")
+    s.add_argument("ids", nargs="*", help="only these tasks (default: every task in the project)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_gates)
 
     s = sub.add_parser("show", help="print a task's derived state")
     s.add_argument("id")
