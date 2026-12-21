@@ -36,27 +36,28 @@ def track(h):
     root = os.path.abspath(os.path.join(h.get("cwd", "."), os.path.expanduser(m.group(1)))) if m \
         else h.get("cwd", ".")
     f = session_file(h["session_id"])
-    data = json.loads(f.read_text()) if f.exists() else {"tasks": []}
+    data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"tasks": []}
     known = {(r, t) for r, t in data["tasks"]}
     added = [[root, t] for t in sorted(ids) if (root, t) not in known]
     if added:
         f.parent.mkdir(parents=True, exist_ok=True)
         data["tasks"] += added
-        f.write_text(json.dumps(data))
+        f.write_text(json.dumps(data), encoding="utf-8")
 
 
 def end(h):
     f = session_file(h["session_id"])
     if not f.exists():
         return
-    for root, tid in json.loads(f.read_text())["tasks"]:
+    for root, tid in json.loads(f.read_text(encoding="utf-8"))["tasks"]:
         subprocess.run([sys.executable, str(ADLC), "--project", root, "pause", tid,
-                        "--reason", "session ended"], capture_output=True, timeout=10)
+                        "--reason", "session ended"], capture_output=True, timeout=10, encoding="utf-8", errors="replace")
     f.unlink()
 
 
 if __name__ == "__main__":
     try:
+        sys.stdin.reconfigure(encoding="utf-8")  # Claude Code sends UTF-8; Windows would read the system code page
         hook = json.load(sys.stdin)
         {"track": track, "end": end}[sys.argv[1]](hook)
     except Exception:

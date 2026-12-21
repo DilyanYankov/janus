@@ -104,7 +104,7 @@ def doc_summary(name, text):
 
 def registry():
     f = HOME / "registry.json"
-    return json.loads(f.read_text()).get("projects", []) if f.exists() else []
+    return json.loads(f.read_text(encoding="utf-8")).get("projects", []) if f.exists() else []
 
 
 DEFAULT_GATES = {"intake": "light", "analysis": "hard", "plan": "hard", "implement": "summary",
@@ -144,14 +144,14 @@ def state():
                 f = d / "state.json"
                 if f.exists():
                     try:
-                        st = json.loads(f.read_text())
+                        st = json.loads(f.read_text(encoding="utf-8"))
                     except json.JSONDecodeError:
                         continue  # mid-write; next poll picks it up
                     docs = []
                     for a in DOC_ORDER:
                         f = d / a
                         if f.exists():
-                            summary, tone = doc_summary(a, f.read_text(errors="replace"))
+                            summary, tone = doc_summary(a, f.read_text(errors="replace", encoding="utf-8"))
                             docs.append({"name": a, "label": DOC_LABELS[a], "summary": summary, "tone": tone,
                                          "mtime": f.stat().st_mtime})
                     st["artifacts"] = [x["name"] for x in docs]
@@ -159,7 +159,7 @@ def state():
                     tasks.append(st)
         gates = dict(DEFAULT_GATES)
         try:
-            gates.update(json.loads((root / ".adlc" / "config.json").read_text()).get("gates", {}))
+            gates.update(json.loads((root / ".adlc" / "config.json").read_text(encoding="utf-8")).get("gates", {}))
         except (OSError, json.JSONDecodeError):
             pass
         projects.append({"name": p.get("name", root.name), "path": str(root),
@@ -211,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_host():
             return self.send(403, "forbidden", "text/plain")
         if u.path in ("/", "/index.html"):
-            page = (HERE / "index.html").read_text().replace("__JANUS_TOKEN__", TOKEN)
+            page = (HERE / "index.html").read_text(encoding="utf-8").replace("__JANUS_TOKEN__", TOKEN)
             return self.send(200, page, "text/html; charset=utf-8")
         if u.path == "/api/events":
             return self.stream_changes()
@@ -226,7 +226,7 @@ class Handler(BaseHTTPRequestHandler):
             f = pathlib.Path(q["project"]) / ".adlc" / "tasks" / q["id"] / q["name"]
             if not f.exists():
                 return self.send(404, "not found", "text/plain")
-            return self.send(200, f.read_text(), "text/plain; charset=utf-8")
+            return self.send(200, f.read_text(encoding="utf-8"), "text/plain; charset=utf-8")
         self.send(404, "not found", "text/plain")
 
 
@@ -264,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
                 return reply(400, error="answers must be a list")
             cmd += ["--answers", json.dumps(answers)]  # adlc.py checks them against the gate's follow-ups
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
         except subprocess.TimeoutExpired:
             return reply(500, error="recording the decision timed out")
         if r.returncode != 0:
