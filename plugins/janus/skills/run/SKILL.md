@@ -26,7 +26,10 @@ To run a hard or light gate:
 
 1. `ADLC await <id> --gate <hard|light|escalation> --question "<one line>" --artifact <file>`. This starts the human-wait clock and fingerprints the artifact.
 2. Present the artifact: its path plus a digest of at most 10 lines with the decisions the human is approving. Say they may edit the file before approving.
-3. Ask the **gate question alone**: one AskUserQuestion call holding only that one question. Hard gates offer **Approve**, **Revise** (the human's feedback goes in the note) and **Abort**. Every hard gate also offers **Explain simpler**. Light gates offer **Continue** and **Abort**.
+3. Ask the **gate question alone**: one AskUserQuestion call holding only that one question.
+   - **Hard gates** (Analysis, Plan, Review, PR) always offer exactly these four options, in this order: **Approve**, **Explain simpler**, **Revise** (the human's feedback goes in the note), **Abort**. Never rename, merge, drop or replace one of them, even when the artifact holds a choice (a proposed split, findings to fix, decisions D1…). That choice is a follow-up in step 4, or the human states it through Revise.
+   - The question is a yes/no about the artifact: "Approve the T-012 analysis?", "Approve the T-012 review?". It never asks the follow-up ("Which findings should be fixed?", "Fix or proceed to PR?").
+   - **Light gates** offer **Continue** and **Abort**.
 4. Only after **Approve**, ask the **follow-ups**, the questions whose answers matter only once the artifact is accepted: the plan's decisions (D1…), the analysis's open questions, and which review findings to fix. Ask them in a second AskUserQuestion call, one question per follow-up, each with the artifact's recommended option first. Explain simpler, Revise and Abort skip this step.
 5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback, or the follow-up answers>"`. If the human changed the artifact, `decide` records the approval as `edit` and says so: re-read the artifact before using it. After recording, write the follow-up answers into the artifact where its open choice was (e.g. "D2: 10 (chosen at plan gate)") so later stages read the settled version.
 6. On **revise**: re-run the stage's subagent with the feedback and the current artifact, then return to step 1. On **explain**: give the plain-language explanation (see below and [explain-simpler.md](explain-simpler.md)) and return to step 3, which again asks the gate question alone; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop.
@@ -58,6 +61,7 @@ After import, present `task.md` (title, body digest, source). Gate: is this the 
 
 ### 2. Analysis: gate `hard`
 `ADLC stage <id> analysis`, then spawn `janus:analyst`. Present type, size, acceptance criteria, open questions and any proposed split. **Explain simpler** retells the analysis in plain language, without changing it. Follow [explain-simpler.md](explain-simpler.md). Then `ADLC set <id> type <type>`.
+A proposed split does not change the gate's options: approving the analysis approves the split, and the human who wants it as one task says so through Revise.
 If the human approves a **split**: for each subtask, write its spec to a temp file and run `ADLC create --title "<t>" --body-file <f> --parent <id> --type <type> --start-stage plan`. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
 
 ### 3. Plan: gate `hard`
@@ -82,7 +86,7 @@ This gate informs; it does not wait. Go straight to Test.
 - **fail at the limit**: escalation gate. Show the failure diagnosis and offer: allow more loops, back to Plan (revise), or abort.
 
 ### 6. Review: gate `hard`
-`ADLC stage <id> review`, then spawn `janus:reviewer`, which sees the spec and the diff but not the implementer's report. Present the findings table, and under it, for each blocker and major finding, the lines it points at (from `changes.diff`) so the human judges it against the code. **Explain simpler** retells the review for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md). On approve, the follow-up asks which to fix: blockers and majors (recommended), all, none, or a list of IDs typed by the human. Record `ADLC set <id> metrics.review_findings <n>` and `metrics.review_fixed <n>`.
+`ADLC stage <id> review`, then spawn `janus:reviewer`, which sees the spec and the diff but not the implementer's report. Present the findings table, and under it, for each blocker and major finding, the lines it points at (from `changes.diff`) so the human judges it against the code. **Explain simpler** retells the review for someone who has not read the code, without changing it. Follow [explain-simpler.md](explain-simpler.md). This gate runs the same way in every review round, also when the round is clean: its question is "Approve the <id> review?" with the four hard-gate options, never "Which findings should be fixed?" or "Fix or proceed to PR?". On approve, the follow-up asks which to fix: blockers and majors (recommended), all, none, or a list of IDs typed by the human. Record `ADLC set <id> metrics.review_findings <n>` and `metrics.review_fixed <n>`.
 If any are to be fixed, return to Implement → Test with those finding IDs. Then re-review while review rounds (`stages.review.visits`) are below `max_review_rounds`; after that, proceed with what remains, noted in the PR.
 
 ### 7. PR: gate `hard`

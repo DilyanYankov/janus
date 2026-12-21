@@ -496,6 +496,10 @@ def cmd_await(a):
         ev["artifact"], ev["artifact_sha"] = a.artifact, _hash(d / a.artifact)
     append_event(root, a.id, ev)
     print(f"{a.id} awaiting human ({a.gate})")
+    if a.gate == "hard":
+        # the reminder lands next to the AskUserQuestion call, where options tend to drift
+        print("Ask the gate question alone, with exactly these options in this order: "
+              "Approve | Explain simpler | Revise | Abort. Follow-ups come only after Approve.")
 
 
 def cmd_decide(a):
