@@ -272,7 +272,9 @@ class Handler(BaseHTTPRequestHandler):
         except subprocess.TimeoutExpired:
             return reply(500, error="recording the decision timed out")
         if r.returncode != 0:
-            return reply(409, error=(r.stderr or r.stdout).strip().removeprefix("adlc: "))
+            msg = (r.stderr or r.stdout).strip().removeprefix("adlc: ")
+            # adlc.py writes for the session; after the ";" come instructions only the session can follow
+            return reply(409, error=msg.split("; ")[0].rstrip(".") + ".")
         return reply(200, ok=True, message=r.stdout.strip())
 
 
