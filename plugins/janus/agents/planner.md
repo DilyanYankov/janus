@@ -49,7 +49,12 @@ Find the test command from the repo itself (package.json scripts, Makefile, pypr
 
 ## Decisions for the human        <!-- only when a choice is the human's to make -->
 **D1. <the choice>** <the options, the recommended one and why>
+
+## Human steps        <!-- only when part of the work is something only a person can do -->
+- H1. <what the human does: record a fixture against a live service, sign in, create a token, try it on a device> · Needed by: <change n / TC#> · Done when: <what the check sees>
 ```
+
+Plan a human step only for what no agent can do: a live account, a login, hardware, a judgment by eye. When a decision settles that the human will do something (record real data, say), it becomes a human step. The implementer writes the step-by-step for it when it gets there, and the task waits for the human at a **your turn** gate, so make it the last thing the change needs before its tests can pass, with a check that proves it was done.
 
 Done when every acceptance criterion maps to at least one test case, every test case is specific enough to write without asking a question, and every change names a real path (or a new one with its directory).
 

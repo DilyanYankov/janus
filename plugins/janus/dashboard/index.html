@@ -154,7 +154,8 @@ dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
 .decide-in .acts .danger { color: var(--critical); border-color: color-mix(in srgb, var(--critical) 50%, transparent); }
 .decide-in .acts .danger.armed { background: var(--critical); color: #fff; }
 .decide-in .acts .spacer { flex: 1; }
-.decide-in .result { font-size: 13px; padding: 8px 10px; border-radius: 8px; }
+.decide-in .result { font-size: 13px; padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 40vh; overflow-y: auto; }
 .decide-in .result.ok { background: color-mix(in srgb, var(--good) 14%, transparent); }
 .decide-in .result.err { background: color-mix(in srgb, var(--critical) 14%, transparent); }
 .followups { display: grid; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--page); border: 1px solid var(--border); }
@@ -292,6 +293,11 @@ dialog.drawer::backdrop { background: rgba(0,0,0,0.30); }
 .box { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 8px;
   border: 1.5px solid var(--axis); border-radius: 4px; font-size: 11px; vertical-align: -2px; }
 .box.on { background: var(--good); border-color: var(--good); color: #fff; }
+.md-body.steps .box { cursor: pointer; }
+.md-body.steps li.task:has(.box.on) { color: var(--text-secondary); }
+.code { position: relative; }
+.code .copy { position: absolute; top: 6px; right: 6px; font-size: 11.5px; padding: 2px 8px; opacity: .75; }
+.code .copy:hover { opacity: 1; }
 .tbl-wrap { overflow-x: auto; margin: 10px 0; border: 1px solid var(--border); border-radius: 8px; }
 table.md { border-collapse: collapse; width: 100%; font-size: 12.5px; }
 table.md th { text-align: left; font-weight: 600; background: var(--page); color: var(--text-secondary); }
@@ -460,6 +466,8 @@ function prInfo(t) {
 }
 
 function statusLabel(t) {
+  if (t.status === "awaiting-human" && t.gate?.kind === "your-turn")
+    return `<span class="status"><span class="dot" style="background:var(--warning)"></span>Your turn</span>`;
   const x = explaining(t);
   if (x) return `<span class="status"><span class="dot" style="background:${x.picked ? "var(--series-1)" : "var(--warning)"}"></span>${
     x.picked ? "Agent explaining" : "Explanation not started"}</span>`;
@@ -818,7 +826,7 @@ function render() {
     : `<h2>Needs you · the gates are open</h2><div class="card list needs">` + needs.map(t =>
     `<div class="row" data-open="${esc(key(t))}">
       <span class="badge warn" aria-label="${holdInfo(t) ? "Waiting on you to resume it" : "Needs your decision"}">!</span>
-      <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${NAMES[STAGES.indexOf(t.stage)] || ""} ${t.gate?.kind ? "(" + esc(t.gate.kind) + " gate)" : ""}</div></div>
+      <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${NAMES[STAGES.indexOf(t.stage)] || ""} ${t.gate?.kind ? "(" + esc(gateKind(t.gate.kind)) + ")" : ""}</div></div>
       <div class="q">${prInfo(t) ? esc(prInfo(t).ask)
         : holdInfo(t) ? `On hold: ${esc(holdInfo(t).text)}${holdInfo(t).note ? " · " + esc(holdInfo(t).note) : ""}`
         : explaining(t) ? `Simpler explanation asked; no session has picked it up. Run <code>/janus:run ${esc(t.id)}</code>`
@@ -983,8 +991,8 @@ function renderList(items) {
     else html += "</li>";
     let t = it.text, box = "";
     const m = t.match(/^\[([ xX])\]\s+/);
-    if (m) { box = `<span class="box ${m[1] === " " ? "" : "on"}" aria-label="${m[1] === " " ? "open" : "done"}">${m[1] === " " ? "" : "✓"}</span>`; t = t.slice(m[0].length); }
-    html += `<li${box ? ' class="task"' : ""}>${box}${mdInline(t)}`;
+    if (m) { box = `<span class="box ${m[1] === " " ? "" : "on"}" role="checkbox" aria-checked="${m[1] !== " "}">${m[1] === " " ? "" : "✓"}</span>`; t = t.slice(m[0].length); }
+    html += `<li${box ? ' class="task"' : ""}>${box}${mdInline(t)}${it.more || ""}`;
   }
   while (stack.length) html += `</li></${stack.pop().tag}>`;
   return html;
@@ -993,6 +1001,12 @@ function renderList(items) {
 function frontmatterChips(fm) {
   const pairs = [...fm.matchAll(/^(\w+):\s*(.+)$/gm)].map(m => [m[1], m[2].replace(/^"|"$/g, "")]);
   return `<div class="fm">${pairs.map(([k, v]) => `<span class="fm-item"><span class="muted">${esc(k)}</span> ${esc(v)}</span>`).join("")}</div>`;
+}
+
+function codeBlock(lang, body) {
+  return lang === "mermaid" ? `<div class="diagram"><pre class="mermaid-src">${esc(body)}</pre></div>`
+    : lang === "diff" ? `<pre class="block">${diffLines(body)}</pre>`
+    : `<div class="code"><button type="button" class="copy" data-copy title="Copy to the clipboard">Copy</button><pre class="block">${esc(body)}</pre></div>`;
 }
 
 function renderMarkdown(src, headings) {
@@ -1010,10 +1024,7 @@ function renderMarkdown(src, headings) {
       const buf = []; i++;
       while (i < lines.length && !lines[i].startsWith("```")) buf.push(lines[i++]);
       i++;
-      const body = buf.join("\n");
-      html += m[1] === "mermaid" ? `<div class="diagram"><pre class="mermaid-src">${esc(body)}</pre></div>`
-        : m[1] === "diff" ? `<pre class="block">${diffLines(body)}</pre>`
-        : `<pre class="block">${esc(body)}</pre>`;
+      html += codeBlock(m[1], buf.join("\n"));
       continue;
     }
     if ((m = l.match(/^(#{1,6})\s+(.*)$/))) {
@@ -1033,11 +1044,28 @@ function renderMarkdown(src, headings) {
       html += `<blockquote>${renderMarkdown(buf.join("\n"), [])}</blockquote>`; continue;
     }
     if (/^\s*([-*+]|\d+\.)\s/.test(l)) {
-      const items = [];
+      const items = []; let gap = false;
       while (i < lines.length) {
         const li = lines[i].match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
-        if (li) { items.push({ indent: li[1].length, ordered: /\d/.test(li[2]), text: li[3] }); i++; }
-        else if (lines[i].trim() && /^\s+/.test(lines[i]) && items.length) { items[items.length - 1].text += " " + lines[i].trim(); i++; }
+        const last = items[items.length - 1];
+        let f;
+        if (li) { items.push({ indent: li[1].length, ordered: /\d/.test(li[2]), text: li[3], more: "" }); gap = false; i++; }
+        else if (last && (f = lines[i].match(/^(\s+)```\s*([\w-]*)/))) {
+          // a code block inside an item (the commands of a step), indented under it
+          const cut = new RegExp(`^ {0,${f[1].length}}`), buf = []; i++;
+          while (i < lines.length && !lines[i].trim().startsWith("```")) buf.push(lines[i++].replace(cut, ""));
+          i++; last.more += codeBlock(f[2], buf.join("\n")); gap = false;
+        }
+        else if (last && lines[i].trim() && /^\s+/.test(lines[i])) {
+          if (gap || last.more) last.more += `<p>${mdInline(lines[i].trim())}</p>`;
+          else last.text += " " + lines[i].trim();
+          gap = false; i++;
+        }
+        else if (last && !lines[i].trim()) {
+          // a blank line ends the list unless the item goes on, indented, after it
+          let j = i; while (j < lines.length && !lines[j].trim()) j++;
+          if (j < lines.length && /^\s+\S/.test(lines[j])) { i = j; gap = true; } else break;
+        }
         else break;
       }
       html += renderList(items); continue;
@@ -1121,7 +1149,8 @@ async function openArtifact(projectPath, id, name, keepScroll = false) {
   $("#docs-title").innerHTML = `<span class="muted">${esc(t.project)} · ${esc(t.id)}</span> ${esc(t.title)}`;
   $("#docs-nav").innerHTML = docNav(t, name, headings);
   $("#docs-main").innerHTML = `<div class="doc-head"><h1>${esc(doc?.label || name)}</h1><span class="muted">${esc(name)}</span></div>
-    <div class="md-body">${body}</div>`;
+    <div class="md-body ${name === "human-steps.md" ? "steps" : ""}">${body}</div>`;
+  if (name === "human-steps.md") restoreSteps(t);
   $("#docs-main").scrollTop = keepScroll ? scroll : 0;
   syncDrawerDecide();
   if (!$("#docs").open) $("#docs").showModal();
@@ -1137,6 +1166,33 @@ async function openArtifact(projectPath, id, name, keepScroll = false) {
     diagrams.forEach(d => d.classList.add("fallback"));  // offline, or a diagram that does not parse
   }
 }
+
+// The steps of a your-turn gate tick off as the human goes. Only this browser remembers them, per
+// gate: a gate opened again starts with fresh boxes.
+const stepsKey = (t) => `janus-steps:${t.project_path}:${t.id}:${t.gate?.opened || ""}`;
+function restoreSteps(t) {
+  let on = [];
+  try { on = JSON.parse(localStorage.getItem(stepsKey(t)) || "[]"); } catch {}
+  $("#docs-main").querySelectorAll(".md-body.steps .box").forEach((b, i) => {
+    if (on.includes(i)) { b.classList.add("on"); b.textContent = "✓"; b.setAttribute("aria-checked", "true"); }
+  });
+}
+document.addEventListener("click", async (e) => {
+  const box = e.target.closest(".md-body.steps .box");
+  if (box && viewer.t) {
+    const on = box.classList.toggle("on");
+    box.textContent = on ? "✓" : ""; box.setAttribute("aria-checked", String(on));
+    const all = [...$("#docs-main").querySelectorAll(".md-body.steps .box")];
+    localStorage.setItem(stepsKey(viewer.t), JSON.stringify(all.flatMap((b, i) => b.classList.contains("on") ? [i] : [])));
+    return;
+  }
+  const c = e.target.closest("[data-copy]");
+  if (c) {
+    try { await navigator.clipboard.writeText(c.nextElementSibling.textContent); c.textContent = "Copied"; }
+    catch { c.textContent = "Select and copy"; }
+    setTimeout(() => { c.textContent = "Copy"; }, 1500);
+  }
+});
 
 document.addEventListener("click", (e) => {
   const d = e.target.closest("[data-doc]");
@@ -1164,11 +1220,16 @@ const GATE_ACTIONS = {  // [decision, label, style] per gate kind, in the order 
   hard: [["approve", "Approve", "primary"], ["explain", "Explain simpler", ""], ["revise", "Revise", ""], ["abort", "Abort", "danger"]],
   light: [["approve", "Continue", "primary"], ["abort", "Abort", "danger"]],
   escalation: [["approve", "Continue", "primary"], ["revise", "Revise", ""], ["abort", "Abort", "danger"]],
+  "your-turn": [["approve", "Done", "primary"], ["revise", "Can't do it", ""], ["abort", "Abort", "danger"]],
 };
+// "hard gate", or for steps only the human can do, "your turn"
+const gateKind = (k) => k === "your-turn" ? "your turn" : `${k} gate`;
+const ANSWERED = { "your-turn": { approve: "done: the check passed, and the session continues.", revise: "handed back to the session with your reason." } };
 const NOTE_HINT = {
   hard: "For Revise: what should change (required). For Approve: your answers to the follow-ups (the plan's decisions, open questions, which findings to fix). Any you leave out take the recommended option.",
   light: "Optional note.",
   escalation: "For Revise: what should change (required). For Continue: anything the agents should know.",
+  "your-turn": "For Can't do it: what stopped you (required). For Done: anything the agents should know. Done runs the task's check first.",
 };
 let deciding = null;  // the task the dialog is answering
 
@@ -1202,8 +1263,8 @@ function gateBar(t) {
   if (!(t && t.status === "awaiting-human" && t.gate)) return "";
   const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard", n = (g.followups || []).length;
   const busy = barSending.has(gateSig(t)) ? "disabled" : "";
-  return `<div class="gate-bar"><div class="gq">${esc(g.question || "Waiting on you")}
-      <small>${esc(t.id)} · ${esc(NAMES[STAGES.indexOf(g.stage)] || g.stage)} (${esc(g.kind)} gate)${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
+  return `<div class="gate-bar"><div class="gq">${g.kind === "your-turn" ? "Your turn: " : ""}${esc(g.question || "Waiting on you")}
+      <small>${esc(t.id)} · ${esc(NAMES[STAGES.indexOf(g.stage)] || g.stage)} (${esc(gateKind(g.kind))})${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
     ${GATE_ACTIONS[kind].map(([d, label, cls]) => {
       const armed = d === "abort" && isArmed(t);
       return actionButton(t, d, armed ? `Abort ${esc(t.id)}: click again` : label, cls + (armed ? " armed" : ""),
@@ -1227,9 +1288,16 @@ async function barAct(t, act) {
   try {
     await sendDecision(t, act);
     toast(`${t.id}: ` + (act === "explain" ? "asked for a simpler explanation. \"✓ Simpler explanation ready\" appears when it is written."
-      : act === "abort" ? "aborted." : (t.gate.kind === "hard" ? "approved." : "continuing.")) , true);
+      : act === "abort" ? "aborted." : ANSWERED[t.gate.kind]?.[act] || (t.gate.kind === "hard" ? "approved." : "continuing.")) , true);
     await poll();
-  } catch (err) { toast(`${t.id}: ${err.message}`, false); }
+  } catch (err) {
+    if (!err.message.startsWith("Not done yet:")) toast(`${t.id}: ${err.message}`, false);
+    else {  // a failed check: its output stays in view in the dialog, where Done can be tried again
+      openDecide(t, act);
+      const out = $("#decide-result");
+      out.hidden = false; out.className = "result err"; out.textContent = err.message;
+    }
+  }
   finally { barSending.delete(sig); refreshBars(); }
 }
 function refreshBars() { drawerGateSig = ""; syncDrawerDecide(); render(); }
@@ -1305,7 +1373,7 @@ function openDecide(t, focus) {
     const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard";
     const stage = NAMES[STAGES.indexOf(g.stage)] || g.stage;
     $("#decide-form").innerHTML = `
-      <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(stage)} (${esc(g.kind)} gate) · ${esc(t.title)}</div>
+      <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(stage)} (${esc(gateKind(g.kind))}) · ${esc(t.title)}</div>
       <div class="ques">${esc(g.question || "Decide this gate")}</div>
       ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
       ${followupsHtml(g)}
@@ -1359,7 +1427,10 @@ $("#decide-form").addEventListener("click", async (e) => {
   const decision = b.dataset.act, note = $("#decide-note").value.trim(), out = $("#decide-result");
   const show = (ok, msg) => { out.hidden = false; out.className = "result " + (ok ? "ok" : "err"); out.textContent = msg;
     out.scrollIntoView({ block: "nearest" }); };
-  if (decision === "revise" && !note) { show(false, "Say what should change: Revise needs feedback."); $("#decide-note").focus(); return; }
+  if (decision === "revise" && !note) {
+    show(false, deciding.gate.kind === "your-turn" ? "Say what stopped you: Can't do it needs a reason." : "Say what should change: Revise needs feedback.");
+    $("#decide-note").focus(); return;
+  }
   if (decision === "abort" && !b.classList.contains("armed")) {  // a second click confirms
     b.classList.add("armed"); b.textContent = `Abort ${deciding.id}: click again`; return;
   }
@@ -1373,12 +1444,12 @@ $("#decide-form").addEventListener("click", async (e) => {
   try {
     await sendDecision(deciding, decision, { note, answers });
     // recorded: close at once, and confirm in the message at the bottom (errors keep the dialog open)
-    const id = deciding.id, light = deciding.gate.kind !== "hard";
+    const id = deciding.id, light = deciding.gate.kind !== "hard", kind = deciding.gate.kind;
     deciding = null;
     $("#decide").close();
     toast(`${id}: ` + (decision === "explain" ? "asked for a simpler explanation. \"✓ Simpler explanation ready\" appears when it is written."
-      : decision === "abort" ? "aborted." : decision === "revise" ? "sent back for revision."
-      : light ? "continuing." : "approved."), true);
+      : decision === "abort" ? "aborted." : ANSWERED[kind]?.[decision]
+      || (decision === "revise" ? "sent back for revision." : light ? "continuing." : "approved.")), true);
     poll();
   } catch (err) {
     show(false, err.message);

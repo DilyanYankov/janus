@@ -58,6 +58,8 @@ A task is **Paused** when nobody is working on it: you closed its session mid-st
 
 A task is **On hold** when it cannot go on until something else happens: another task has to finish first, or a person has to test something by hand. Put it on hold with **Put on hold** in an expanded task, or say "hold T-004 until T-002" or "hold T-004, needs a manual test on the phone". No agent works on a held task, and the session refuses to start one; an agent already running finishes, but its report waits. Time on hold is counted separately and stops the task's clock. When the other task is done, or for a manual test straight away, the held task appears in **Needs you** with **Resume**; nothing resumes on its own. Resume returns the task to where it was: an open gate opens again, and work that was under way picks up from its stage.
 
+**Your turn** is for the part of a task only you can do: record real data against a live account, sign in, try it on a device. The agents do everything around it, then write the steps to `human-steps.md`, with commands to copy for Mac / Linux and Windows. The task appears in **Needs you** as **Your turn**, with the steps under **Your steps**; tick them off as you go (only your browser remembers the ticks). Answer **Done** when you have finished: Janus runs the task's check (a test the agents named) in the worktree, and while it fails it shows you its output and records nothing. **Can't do it** hands the task back with your reason, so the agents can find another way. In the terminal the same three answers are asked. Use **On hold** instead for a manual test that comes with no steps and leaves the agents nothing to do.
+
 ## GitHub issues
 
 With the GitHub source:
@@ -111,7 +113,7 @@ The server listens on localhost only. Its one write, answering a gate, goes thro
 | `.adlc/config.json` | Project settings (below) |
 | `.adlc/inbox/` | Local task source; finished tasks move to `inbox/done/` |
 | `.adlc/usage.json` | Tokens of the sessions that drove this project's tasks |
-| `.adlc/tasks/T-NNN/` | `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `changes.diff`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`, plus `events.jsonl` (the source of truth) and `state.json` (derived from it) |
+| `.adlc/tasks/T-NNN/` | `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `human-steps.md` (when a task needs you), `changes.diff`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`, plus `events.jsonl` (the source of truth) and `state.json` (derived from it) |
 | `~/.adlc/registry.json` | Projects the dashboard watches |
 | `~/.adlc/worktrees/<project>/<task>/` | One git worktree per task |
 
