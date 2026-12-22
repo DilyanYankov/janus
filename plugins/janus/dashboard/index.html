@@ -426,6 +426,17 @@ function revisions(t) { return STAGES.reduce((n, s) => n + t.stages[s].revisions
 
 // Explain simpler was asked and its explanation is not written yet. Picked up by a session, it is an
 // agent's turn, not the human's; still pending, nothing happens until a session runs the task.
+// A decision made in the dashboard that no session has picked up after a while: nothing acts on it until a
+// session's `adlc.py wait` hears it, so the page says so instead of letting it look heard.
+const UNHEARD_S = 20;
+const UNHEARD_LABELS = { approve: "Approved", revise: "Sent back for revision", abort: "Aborted", hold: "Put on hold", resume: "Resumed" };
+function unheard(t) {
+  const pd = t.pending_decision;
+  if (!pd || !UNHEARD_LABELS[pd.decision] || FINAL.has(t.status)) return null;
+  if ((Date.now() - Date.parse(pd.t)) / 1000 < UNHEARD_S) return null;
+  return `${UNHEARD_LABELS[pd.decision]} in the dashboard; no session has picked it up yet. Run /janus:run ${t.id}, or keep a session running`;
+}
+
 function explaining(t) {
   if (t.status !== "awaiting-human" || !t.gate) return null;
   const ex = explainState(t);
@@ -718,11 +729,11 @@ function taskRow(t) {
   const { work, wait, st } = totals(t);
   const inStage = t.stage ? st[t.stage].work + st[t.stage].wait : 0;
   const x = explaining(t);
-  const sub = x ? (x.picked ? `Writing a simpler explanation of the ${x.what}`
+  const sub = unheard(t) || (x ? (x.picked ? `Writing a simpler explanation of the ${x.what}`
                             : `Simpler explanation asked; no session has picked it up. Run /janus:run ${t.id}`)
             : t.status === "awaiting-human" && t.gate?.question ? "Waiting on you: " + t.gate.question
             : t.summary || (t.parent ? `Subtask of ${t.parent}`
-              : t.source?.type === "github" ? `Issue #${t.source.ref}` : t.source?.ref || "");
+              : t.source?.type === "github" ? `Issue #${t.source.ref}` : t.source?.ref || ""));
   const isOpen = open.has(key(t));
   return `<div class="row" data-open="${esc(key(t))}" aria-expanded="${isOpen}">
       <span class="id">${esc(t.id)}</span>

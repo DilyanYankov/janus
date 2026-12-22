@@ -187,6 +187,30 @@ class DashboardAnswers(JanusTest):
         self.assertIsNone(self.state(b)["pending_decision"])
         self.assertEqual(self.ok("wait", a, b, "--timeout", "0").json(), [])
 
+    def test_without_ids_every_task_is_heard(self):
+        # the session waits on the gate it just opened; the human answers somewhere else
+        a, b, c = self.new_task(), self.new_task(), self.new_task()
+        self.at_gate(a)
+        self.at_gate(b, "plan")
+        self.ok("hold", c, "--on", a)
+        self.ok("decide", b, "abort", "--by", "dashboard")
+        self.ok("release", c, "--by", "dashboard")
+        got = self.ok("wait", "--timeout", "0").json()
+        self.assertEqual(sorted((g["id"], g["decision"]) for g in got), [(b, "abort"), (c, "resume")])
+        self.assertEqual(self.ok("wait", "--timeout", "0").json(), [])
+
+    def test_a_dashboard_abort_finishes_a_split_parent_by_itself(self):
+        parent = self.new_task("Parent")
+        kids = [self.ok("create", "--title", t, "--parent", parent).json()["id"] for t in ("A", "B")]
+        self.ok("status", parent, "split")
+        self.ok("stage", kids[0], "plan")
+        self.ok("status", kids[0], "done")
+        self.at_gate(kids[1], "plan")
+        self.ok("decide", kids[1], "abort", "--by", "dashboard")
+        self.assertEqual(self.state(parent)["status"], "done")  # before any session picks the abort up
+        self.ok("status", kids[1], "aborted")  # what the session then runs changes nothing more
+        self.assertEqual([e["ev"] for e in self.events(parent)].count("status"), 2)
+
     def test_session_answers_are_not_handed_back(self):
         tid = self.new_task()
         self.at_gate(tid)
