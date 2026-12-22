@@ -22,6 +22,17 @@ class Setup(JanusTest):
         self.ok("config-set", "max_review_rounds", "4")
         self.assertEqual(self.ok("config").json()["max_review_rounds"], 4)
 
+    def test_each_agent_has_a_model_setting(self):
+        models = self.ok("config").json()["models"]
+        self.assertEqual(models["tester"], "sonnet")
+        self.assertEqual(models["planner"], "", "empty: the session's own model")
+        self.ok("config-set", "models.planner", "opus")
+        self.ok("config-set", "models.tester", "inherit")
+        models = self.ok("config").json()["models"]
+        self.assertEqual((models["planner"], models["tester"], models["writer"]), ("opus", "", "sonnet"))
+        self.assertIn("unknown", self.refused("config-set", "models.planner", "gpt-9"))
+        self.assertIn("no agent", self.refused("config-set", "models.intern", "opus"))
+
     def test_unknown_task_is_refused(self):
         self.assertIn("unknown task T-404", self.refused("stage", "T-404", "plan"))
 

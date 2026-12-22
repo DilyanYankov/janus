@@ -119,6 +119,24 @@ class Recording(JanusTest):
         self.assertEqual(len([e for e in self.events(tid) if e["ev"] == "usage"]), 1)
         self.assertEqual(st["stages"], before, "recording tokens moves no clock")
 
+    def test_cost_per_agent_names_the_models_it_ran_on(self):
+        tid = self.new_task()
+        ts = self.clock.now().replace("+00:00", "Z")
+        log = self.agent_log("s1", "a1", f"Test {tid}", ts, [U1])
+        self.ok("usage-agent", "--transcript", log, "--agent-type", "janus:tester")
+        d = log.parent
+        sonnet = record("b1", ts, U2, model="claude-sonnet-5-5", sidechain=True)
+        write_log(d / "agent-a2.jsonl", [{"type": "user", "timestamp": ts, "message": {"content": "x"}}, sonnet,
+                                         record("b2", ts, U1, model="<synthetic>", sidechain=True)])
+        (d / "agent-a2.meta.json").write_text(json.dumps({"description": f"Review {tid}",
+                                                          "agentType": "janus:reviewer"}), encoding="utf-8")
+        self.ok("usage-agent", "--transcript", d / "agent-a2.jsonl")
+        by = self.state(tid)["tokens"]["by_agent"]
+        self.assertEqual(set(by), {"tester", "reviewer"})
+        self.assertEqual((by["tester"]["models"], by["tester"]["runs"]), (["claude-opus-5-5"], 1))
+        self.assertEqual(by["reviewer"]["models"], ["claude-sonnet-5-5"])
+        self.assertAlmostEqual(by["reviewer"]["usd"], (20 * 2 + 200 * 10) / 1e6)
+
     def test_agents_of_other_work_are_ignored(self):
         self.new_task()
         log = self.agent_log("s1", "a1", "Explore the codebase", "2026-01-05T09:00:00Z", [U1])

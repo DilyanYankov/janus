@@ -26,6 +26,7 @@ Your own turns are bookkeeping, so that answering one task's gate never holds up
 | writing gate answers into the artifact | `ADLC decide` |
 
 - Start every agent in the background, and start several in one message when several tasks are ready.
+- Start each agent on its model: `models.<agent>` in `ADLC config` (`tester`, `writer`, …; read it once per session, and again when the human changes it). Pass a set value as the Agent tool's `model`; leave `model` out when it is empty, so the agent runs on this session's model.
 - Do not read an artifact, a diff or code into the conversation to present it. Each agent's report is written to be shown at its gate, and the dashboard shows the full documents. Read a file only when a report leaves something out that you need to decide what happens next.
 - Keep what you write per task to a few lines, each starting with the task id.
 
