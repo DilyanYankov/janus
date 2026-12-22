@@ -44,7 +44,7 @@ To resume a task, in any session, run `/janus:run T-002`. Each task gets its own
 - **In one session:** `/janus:run T-002 T-003`, or say "also run T-004" mid-session. Agents for every task keep working while you answer. Gates queue up, longest wait first, and each question says how many more are waiting (`Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)`). `adlc.py gates` prints the queue.
 - **In separate sessions:** one task per session, each asking its own gates.
 
-**Explain simpler**, at every hard gate, retells the analysis, plan, review or PR in plain language, with a box-and-arrow picture: the parts a task touches (or its subtasks), what a plan or PR changes, or where review findings sit. An explainer agent writes it to `<artifact>-explained.md` while other tasks keep moving, and the dashboard draws the picture as a flowchart.
+**Explain simpler**, at every hard gate, retells the analysis, plan, review or PR in plain language, with a box-and-arrow picture: the parts a task touches (or its subtasks), what a plan or PR changes, or where review findings sit. An explainer agent writes it to `<artifact>-explained.md` while other tasks keep moving, and the dashboard draws the picture as a flowchart. The plan explanation builds on the analysis one rather than telling the task again. A gate you always want explained can be explained as soon as it opens, without asking: `adlc.py config-set explain.plan auto` (off by default, because each explanation is an agent run).
 
 **The test stage checks what the implementer's run cannot.** Besides every planned test case, the tester applies the change on the latest base branch in a throwaway worktree (`adlc.py merge-check`) and runs the tests there, so a collision with work merged since the task started shows before the PR. It also runs the project's CI commands that can run locally, and for the environments it cannot run (another OS, another runtime version) lists risks in the change for the reviewer. A collision asks you: update the branch now (`adlc.py update-branch` moves the worktree to the latest base, and the implementer resolves any conflict), or go on.
 
@@ -110,6 +110,7 @@ Edit `.adlc/config.json`, or run `python3 plugins/janus/scripts/adlc.py config-s
 | `branch_prefix` | `adlc/` | |
 | `worktree_root` | `~/.adlc/worktrees` | |
 | `gates.<stage>` | see the diagram | `hard`, `light`, `summary` or `escalate` |
+| `explain` | `ask` at `analysis`, `plan`, `review` and `pr` | `auto` writes the simpler explanation as soon as that gate opens, for example `adlc.py config-set explain.analysis auto`; `ask` writes it only when you choose Explain simpler |
 | `models` | `tester`, `explainer`, `writer`: `sonnet`; the rest: the session's model | The model each agent runs on: `opus`, `sonnet`, `haiku` or `fable`, or `inherit` for the session's model, for example `adlc.py config-set models.reviewer sonnet`. Each task's **Cost per agent** shows what each agent cost and the model it ran on |
 | `gate_answers` | `terminal` | `dashboard`: the session never asks gates and waits for dashboard answers |
 | `currency` | `EUR`, 0.934 per USD | The currency costs are shown in and its rate per USD, for example `adlc.py config-set currency.per_usd 0.95` |

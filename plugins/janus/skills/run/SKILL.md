@@ -79,6 +79,8 @@ Spawn each agent in the background (see **You are a dispatcher**) with a prompt 
 
 ## Explain simpler
 
+When `ADLC await` says the gate is explained automatically (`explain.<stage>: auto` in the config), spawn the explainer right away, as below, and do not ask the gate question yet: present the gate when the explainer returns, with its picture and gist, and ask it without Explain simpler (step 1 below). The dashboard shows the gate as being explained until the file is written. Other tasks keep moving meanwhile.
+
 Spawn `janus:explainer` in the background with the task dir, the gate's artifact, and from Plan onward the worktree and `base_sha`. If the human asked in the chat for an existing explanation to be plainer still, say so in the prompt. When it returns:
 1. In the chat, show the text diagram and the gist the explainer returned, and link `<artifact>-explained.md`. Do not open it in the dashboard: the dashboard marks it ready, and the human opens it there when they choose.
 2. Ask the gate again (step 3), without Explain simpler. With `gate_answers: dashboard`, wait for the dashboard instead.
@@ -179,7 +181,7 @@ When the task it waits on finishes, the dashboard lists the held task under Need
 ## Resume
 
 First run `ADLC wait <id> --timeout 0`: an answer given in the dashboard while no session was running is picked up as in **Answers from the dashboard**, and replaces the steps below. Otherwise `ADLC show <id>` gives `stage`, `status` and `gate`.
-- `awaiting-human`: re-present that stage's gate from step 2.
+- `awaiting-human`: re-present that stage's gate from step 2. When `show` has `auto_explained` on the gate and `<stage>-explained.md` is missing or older than `explained_at`, spawn the explainer first, as for a gate that just opened.
 - `working` or `paused`: re-run the current stage from its start. Its `ADLC stage` call restarts the clock.
 - `on-hold`: say why it is held (`hold` in `show`) and that resuming it is the human's call (**On hold**). Do not start it.
 - `awaiting-merge`: its PR is open (`pr` in `show`). Run `ADLC pr-check <id>`, then follow **After the PR**: merged goes to Close-out, a problem asks the human, otherwise it keeps waiting.

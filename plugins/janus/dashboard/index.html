@@ -1209,14 +1209,15 @@ function explainState(t) {
   const g = t.gate;
   if (!g || !g.explained_at) return null;
   const name = `${g.stage}-explained.md`, doc = (t.docs || []).find(d => d.name === name);
-  return { name, ready: !!doc && doc.mtime * 1000 >= Date.parse(g.explained_at) };
+  return { name, ready: !!doc && doc.mtime * 1000 >= Date.parse(g.explained_at),
+           why: g.auto_explained ? `Written for every ${g.stage} gate (explain.${g.stage}: auto)` : "Explain simpler was chosen at this gate" };
 }
 function actionButton(t, d, label, cls, attr) {
   const ex = d === "explain" && explainState(t);
   if (!ex) return `<button type="button" class="${cls}" ${attr}>${label}</button>`;
-  if (!ex.ready) return `<button type="button" class="chosen" disabled title="Explain simpler was chosen at this gate">Explanation requested…</button>`;
+  if (!ex.ready) return `<button type="button" class="chosen" disabled title="${esc(ex.why)}">${t.gate.auto_explained ? "Writing the simpler explanation…" : "Explanation requested…"}</button>`;
   return `<button type="button" class="chosen" ${attr.includes("data-act") ? `data-read="${esc(ex.name)}"` : `data-art="${esc(ex.name)}" data-k="${esc(key(t))}"`}
-    title="Explain simpler was chosen at this gate">✓ Read the simpler explanation</button>`;
+    title="${esc(ex.why)}">✓ Read the simpler explanation</button>`;
 }
 
 // Gate-bar state that has to survive the page re-rendering every second: an Abort armed for its
