@@ -1,0 +1,171 @@
+"""Gates: who may answer, what each answer does, follow-up questions, and dashboard answers."""
+import json
+import unittest
+
+from helpers import JanusTest
+
+FOLLOWUPS = [
+    {"id": "fix", "question": "Which findings should be fixed?", "recommended": 0,
+     "options": [{"label": "Blockers and majors"}, {"label": "All"}, {"label": "None"}]},
+    {"id": "d1", "question": "Cache where?", "recommended": 1, "multi": True,
+     "options": [{"label": "Memory"}, {"label": "Disk"}]},
+]
+
+
+class Answers(JanusTest):
+    def test_approve_closes_the_gate(self):
+        tid = self.new_task()
+        gate = self.at_gate(tid, "plan", artifact="plan.md")
+        self.assertEqual((gate["stage"], gate["kind"], gate["artifact"]), ("plan", "hard", "plan.md"))
+        self.ok("decide", tid, "approve")
+        st = self.state(tid)
+        self.assertEqual((st["status"], st["gate"]), ("working", None))
+        self.assertEqual(st["decisions"][-1]["decision"], "approve")
+
+    def test_approving_an_artifact_the_human_changed_records_edit(self):
+        tid = self.new_task()
+        self.at_gate(tid, "plan", artifact="plan.md")
+        self.write(tid, "plan.md", "# plan.md\n\nThe human changed step 2.\n")
+        self.assertIn("edit", self.ok("decide", tid, "approve").out)
+        self.assertEqual(self.state(tid)["decisions"][-1]["decision"], "edit")
+
+    def test_revise_counts_a_revision(self):
+        tid = self.new_task()
+        self.at_gate(tid, "review")
+        self.ok("decide", tid, "revise", "--note", "Fix F1")
+        st = self.state(tid)
+        self.assertEqual(st["stages"]["review"]["revisions"], 1)
+        self.assertEqual(st["decisions"][-1]["note"], "Fix F1")
+
+    def test_abort_ends_the_task(self):
+        tid = self.new_task()
+        self.at_gate(tid)
+        self.ok("decide", tid, "abort")
+        st = self.state(tid)
+        self.assertEqual((st["status"], st["mode"]), ("aborted", None))
+        self.assertIsNotNone(st["finished_at"])
+
+    def test_no_open_gate(self):
+        tid = self.new_task()
+        self.assertIn("has no open gate", self.refused("decide", tid, "approve"))
+
+    def test_a_second_answer_points_at_the_first(self):
+        tid = self.new_task()
+        self.at_gate(tid)
+        self.ok("decide", tid, "approve", "--by", "dashboard")
+        err = self.refused("decide", tid, "approve")
+        self.assertIn("already answered (approve, from the dashboard)", err)
+        self.assertIn(f"wait {tid} --timeout 0", err)
+
+    def test_an_answer_for_an_older_gate_is_refused(self):
+        tid = self.new_task()
+        old = self.at_gate(tid)["opened"]
+        self.ok("decide", tid, "revise", "--note", "again")
+        self.clock.advance(60)
+        self.ok("await", tid, "--gate", "hard")
+        self.assertIn("changed since", self.refused("decide", tid, "approve", "--expect-opened", old))
+        self.ok("decide", tid, "approve", "--expect-opened", self.state(tid)["gate"]["opened"])
+
+
+class ExplainSimpler(JanusTest):
+    def test_offered_once_per_gate_and_the_wait_clock_keeps_running(self):
+        tid = self.new_task()
+        self.at_gate(tid, "plan")
+        self.clock.advance(100)
+        self.ok("decide", tid, "explain")
+        st = self.state(tid)
+        self.assertEqual(st["status"], "awaiting-human")
+        self.assertEqual(st["gate"]["explained_at"], self.clock.now())
+        self.assertEqual(st["stages"]["plan"]["explanations"], 1)
+        self.assertIn("already chosen", self.refused("decide", tid, "explain"))
+        self.clock.advance(50)
+        self.ok("decide", tid, "approve")
+        self.assertEqual(self.state(tid)["stages"]["plan"]["wait"], 150)
+
+    def test_offered_again_when_the_gate_reopens(self):
+        tid = self.new_task()
+        self.at_gate(tid, "plan")
+        self.ok("decide", tid, "explain")
+        self.ok("decide", tid, "revise", "--note", "smaller")
+        self.ok("await", tid, "--gate", "hard")
+        self.ok("decide", tid, "explain")
+        self.assertEqual(self.state(tid)["stages"]["plan"]["explanations"], 2)
+
+    def test_only_at_hard_gates(self):
+        tid = self.new_task()
+        self.at_gate(tid, "intake", gate="light")
+        self.assertIn("only at hard gates", self.refused("decide", tid, "explain"))
+
+
+class Followups(JanusTest):
+    def test_unanswered_questions_take_the_recommended_option(self):
+        tid = self.new_task()
+        self.at_gate(tid, "review", artifact="review.md", followups=FOLLOWUPS)
+        self.ok("decide", tid, "approve", "--answers", json.dumps([{"id": "d1", "answer": ["Memory", "Disk"]}]))
+        answers = {a["id"]: a for a in self.state(tid)["decisions"][-1]["answers"]}
+        self.assertEqual(answers["d1"]["answer"], ["Memory", "Disk"])
+        self.assertEqual((answers["fix"]["answer"], answers["fix"]["recommended"]), ("Blockers and majors", True))
+
+    def test_answers_are_written_into_the_approved_artifact(self):
+        tid = self.new_task()
+        self.at_gate(tid, "review", artifact="review.md", followups=FOLLOWUPS)
+        self.ok("decide", tid, "approve", "--by", "dashboard", "--note", "ship it",
+                "--answers", json.dumps([{"id": "fix", "answer": "All"}]))
+        text = (self.task_dir(tid) / "review.md").read_text(encoding="utf-8")
+        self.assertIn("## Settled at the review gate", text)
+        self.assertIn("**fix** Which findings should be fixed?: All (the human's answer, in the dashboard)", text)
+        self.assertIn("**d1** Cache where?: Disk (recommended; not answered)", text)
+        self.assertIn("Note from the human: ship it", text)
+
+    def test_answers_to_unknown_questions_are_refused(self):
+        tid = self.new_task()
+        self.at_gate(tid, "review", followups=FOLLOWUPS)
+        err = self.refused("decide", tid, "approve", "--answers", json.dumps([{"id": "nope", "answer": "x"}]))
+        self.assertIn("this gate's follow-ups", err)
+        self.assertEqual(self.state(tid)["status"], "awaiting-human")
+
+    def test_malformed_followups_are_refused(self):
+        tid = self.new_task()
+        self.ok("stage", tid, "review")
+        for bad, msg in (([{"id": "x", "question": "?", "options": []}], "1-6 options"),
+                         ([FOLLOWUPS[0], FOLLOWUPS[0]], "appears twice"),
+                         ([{**FOLLOWUPS[0], "recommended": 9}], "recommended must be")):
+            f = self.write(tid, "bad.json", json.dumps(bad))
+            self.assertIn(msg, self.refused("await", tid, "--gate", "hard", "--followups", f))
+
+
+class DashboardAnswers(JanusTest):
+    def test_wait_hands_a_dashboard_answer_to_the_session_once(self):
+        a, b = self.new_task(), self.new_task()
+        self.at_gate(a)
+        self.at_gate(b, "plan")
+        self.ok("decide", b, "revise", "--note", "split it", "--by", "dashboard")
+        got = self.ok("wait", a, b, "--timeout", "0").json()
+        self.assertEqual([(g["id"], g["decision"], g["note"], g["stage"]) for g in got],
+                         [(b, "revise", "split it", "plan")])
+        self.assertIsNone(self.state(b)["pending_decision"])
+        self.assertEqual(self.ok("wait", a, b, "--timeout", "0").json(), [])
+
+    def test_session_answers_are_not_handed_back(self):
+        tid = self.new_task()
+        self.at_gate(tid)
+        self.ok("decide", tid, "approve")
+        self.assertEqual(self.ok("wait", tid, "--timeout", "0").json(), [])
+
+
+class Queue(JanusTest):
+    def test_gates_lists_the_longest_wait_first(self):
+        a, b, c = self.new_task("A"), self.new_task("B"), self.new_task("C")
+        self.at_gate(b, "plan")
+        self.clock.advance(60)
+        self.at_gate(a)
+        self.clock.advance(60)
+        self.at_gate(c, "review")
+        self.ok("decide", c, "approve")
+        rows = self.ok("gates", "--json").json()
+        self.assertEqual([(r["id"], r["stage"]) for r in rows], [(b, "plan"), (a, "analysis")])
+        self.assertEqual(self.ok("gates", c).out.strip(), "no open gates")
+
+
+if __name__ == "__main__":
+    unittest.main()
