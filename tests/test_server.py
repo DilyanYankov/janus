@@ -22,24 +22,35 @@ class Server(JanusTest):
     def setUp(self):
         super().setUp()
         self.port = free_port()
+        # output goes to a file: reading a pipe of a server that is still running would wait forever
+        self.log = self.home / "server.log"
+        self.home.mkdir(parents=True, exist_ok=True)
+        log = open(self.log, "wb")
+        self.addCleanup(log.close)
         self.proc = subprocess.Popen([sys.executable, str(SERVER), "--port", str(self.port)],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=os.environ.copy())
+                                     stdout=log, stderr=subprocess.STDOUT, env=os.environ.copy())
         self.addCleanup(self.stop)
-        for _ in range(100):
+        deadline = time.monotonic() + 30
+        while True:
             try:
-                socket.create_connection(("127.0.0.1", self.port), timeout=0.2).close()
+                socket.create_connection(("127.0.0.1", self.port), timeout=1).close()
                 break
             except OSError:
-                time.sleep(0.05)
-        else:
-            self.fail("the dashboard server did not start: " + self.proc.stderr.read().decode())
+                if self.proc.poll() is not None or time.monotonic() > deadline:
+                    self.stop()
+                    self.fail("the dashboard server did not start:\n" + self.log.read_text(errors="replace"))
+                time.sleep(0.1)
         page = self.request("GET", "/")[1]
         self.token = re.search(r'const TOKEN = "([^"]+)"', page).group(1)
 
     def stop(self):
-        self.proc.terminate()
-        self.proc.wait(timeout=10)
-        self.proc.stderr.close()
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait(timeout=10)
 
     def request(self, method, path, body=None, host=None, origin=None, token=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)

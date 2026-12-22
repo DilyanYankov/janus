@@ -18,6 +18,7 @@ import os
 import pathlib
 import re
 import secrets
+import socketserver
 import subprocess
 import sys
 import time
@@ -324,13 +325,22 @@ class Handler(BaseHTTPRequestHandler):
         return reply(200, ok=True, message=r.stdout.strip())
 
 
+class Server(ThreadingHTTPServer):
+    daemon_threads = True  # open event streams must not keep the server from exiting
+
+    def server_bind(self):
+        # the standard bind looks up 127.0.0.1's host name, which can stall for a long time on macOS;
+        # this server answers only on localhost, so the name is known
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "localhost", self.server_address[1]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=4777)
     a = ap.parse_args()
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
-        srv.daemon_threads = True  # open event streams must not keep the server from exiting
+        srv = Server(("127.0.0.1", a.port), Handler)
     except OSError as e:
         print(f"port {a.port} unavailable ({e}); is the dashboard already running?", file=sys.stderr)
         sys.exit(2)
