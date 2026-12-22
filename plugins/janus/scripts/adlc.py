@@ -478,6 +478,8 @@ def derive(root, tid):
             st["gate"] = {"stage": st["stage"], "kind": ev.get("gate"), "question": ev.get("question", ""),
                           "artifact": ev.get("artifact"), "artifact_sha": ev.get("artifact_sha"),
                           "opened": ev["t"], "followups": ev.get("followups", [])}
+            if ev.get("check"):
+                st["gate"]["check"] = ev["check"]
             if ev.get("explain") == "auto":  # explained without being asked: Explain simpler is not offered again
                 st["gate"]["explained_at"], st["gate"]["auto_explained"] = ev["t"], True
         elif kind == "decision":
@@ -1120,6 +1122,12 @@ def cmd_await(a):
     d = task_dir(root, a.id)
     _not_on_hold(root, a.id, "open a gate")
     ev = {"ev": "await", "gate": a.gate, "question": a.question or ""}
+    if a.check:
+        if a.gate != "your-turn":
+            die("--check belongs to a your-turn gate")
+        ev["check"] = a.check
+    if a.gate == "your-turn" and not a.artifact:
+        die("a your-turn gate needs --artifact: the steps file the human follows (human-steps.md)")
     if a.followups:
         ev["followups"] = _load_followups(a.followups)
     if a.artifact:
@@ -1134,11 +1142,39 @@ def cmd_await(a):
     if auto:
         print(f"This gate is explained automatically (explain.{stage}: auto). Spawn janus:explainer now, in the "
               "background, and ask the gate only when it returns, with Approve | Revise | Abort.")
+    elif a.gate == "your-turn":
+        print("Ask it with exactly: Done | Can't do it (the human says why) | Abort. On Done, `decide <id> approve` "
+              "runs the check" + (f" ({a.check})" if a.check else "") + " and refuses while it fails.")
     elif a.gate == "hard":
         # the reminder lands next to the AskUserQuestion call, where options tend to drift
         print("Ask the gate question alone, with exactly these options in this order: "
               "Approve | Explain simpler | Revise | Abort. Once Explain simpler has been chosen at this gate, "
               "ask again with Approve | Revise | Abort. Follow-ups come only after Approve.")
+
+
+def cmd_your_turn(a):
+    """Hand the task to the human for steps only they can do (record real data, a manual check on a device).
+    The steps file holds the instructions; --check verifies the result when they say Done."""
+    a.gate, a.question, a.artifact, a.followups = "your-turn", a.title, a.steps, None
+    if not (task_dir(project_root(a.project), a.id) / a.steps).exists():
+        die(f"no {a.steps} in {a.id}'s task dir: write the steps first")
+    cmd_await(a)
+
+
+CHECK_TIMEOUT_S = 120
+
+
+def _run_check(root, st, cmd):
+    """Run a your-turn gate's check where the task's code is. Returns (ok, the end of its output)."""
+    wt = st.get("worktree")
+    cwd = wt if wt and pathlib.Path(wt).exists() else str(root)
+    try:
+        r = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=CHECK_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return False, f"it did not finish in {CHECK_TIMEOUT_S} s"
+    out = (r.stdout + r.stderr).strip()
+    return r.returncode == 0, "\n".join(out.splitlines()[-15:])
 
 
 def _settle(artifact, gate, answers, note, by):
@@ -1189,6 +1225,15 @@ def cmd_decide(a):
                 f"{last.get('by', 'session')}); {follow} and follow that answer." if last else "."))
         if a.expect_opened and gate.get("opened") != a.expect_opened:
             die(f"{a.id}'s gate changed since this answer was given; nothing recorded.")
+        your_turn = gate.get("kind") == "your-turn"
+        if your_turn and decision == "revise" and not note:
+            die("Can't do it needs a reason: say what stopped you.")
+        check = None
+        if your_turn and decision == "approve" and gate.get("check"):
+            ok, out = _run_check(root, st, gate["check"])
+            if not ok:
+                die(f"Not done yet: the check failed, so nothing was recorded.\n$ {gate['check']}\n{out}")
+            check = {"cmd": gate["check"], "ok": True}
         if decision == "explain" and gate.get("kind") != "hard":
             die("Explain simpler is offered only at hard gates.")
         if decision == "explain" and gate.get("explained_at"):
@@ -1205,7 +1250,8 @@ def cmd_decide(a):
                     isinstance(x, dict) and x.get("id") in ids and isinstance(x.get("answer"), (str, list))
                     for x in answers):
                 die("--answers: expected [{id, answer}] for this gate's follow-ups")
-        if decision == "approve" and gate.get("artifact") and _hash(d / gate["artifact"]) != gate.get("artifact_sha"):
+        if decision == "approve" and not your_turn and gate.get("artifact") \
+                and _hash(d / gate["artifact"]) != gate.get("artifact_sha"):
             decision = "edit"  # approved after the human changed the artifact
         if decision in ("approve", "edit") and gate.get("followups"):
             # every follow-up gets an answer: the human's, else the recommended option
@@ -1216,8 +1262,10 @@ def cmd_decide(a):
         ev = {"ev": "decision", "decision": decision, "note": note, "by": a.by}
         if answers:
             ev["answers"] = answers
+        if check:
+            ev["check"] = check
         append_event(root, a.id, ev)
-        if decision in ("approve", "edit") and gate.get("artifact") and (answers or note):
+        if decision in ("approve", "edit") and not your_turn and gate.get("artifact") and (answers or note):
             _settle(d / gate["artifact"], gate, answers, note, a.by)
     if decision == "edit":
         print(f"{a.id} decision: edit ({gate['artifact']} was changed by the human; re-read it before going on)")
@@ -2127,12 +2175,20 @@ def main():
 
     s = sub.add_parser("await", help="open a human gate (starts the wait clock)")
     s.add_argument("id")
-    s.add_argument("--gate", required=True, choices=["hard", "light", "escalation"])
+    s.add_argument("--gate", required=True, choices=["hard", "light", "escalation", "your-turn"])
     s.add_argument("--question")
+    s.add_argument("--check", help="your-turn gates: a command that must succeed before Done is recorded")
     s.add_argument("--artifact", help="file in the task dir being approved (e.g. plan.md)")
     s.add_argument("--followups", metavar="FILE",
                    help="JSON file: the follow-up questions asked after Approve, so the dashboard asks them too")
     s.set_defaults(fn=cmd_await)
+
+    s = sub.add_parser("your-turn", help="hand the task to the human for steps only they can do")
+    s.add_argument("id")
+    s.add_argument("--title", required=True, help="what the human does, in a few words")
+    s.add_argument("--steps", default="human-steps.md", help="the steps file in the task dir")
+    s.add_argument("--check", help="a command that must succeed before Done is recorded (run in the worktree)")
+    s.set_defaults(fn=cmd_your_turn)
 
     s = sub.add_parser("decide", help="record the human's gate decision")
     s.add_argument("id")

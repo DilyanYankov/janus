@@ -33,7 +33,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
 ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "walkthrough.md", "test-report.md",
              "review.md", "pr.md", "closeout.md", "changes.diff", "analysis-explained.md", "plan-explained.md",
-             "review-explained.md", "pr-explained.md"}
+             "review-explained.md", "pr-explained.md", "human-steps.md"}
 TASK_ID = re.compile(r"^T-\d+$")
 ADLC = HERE.parent / "scripts" / "adlc.py"
 PR_CHECK_S = 120
@@ -41,9 +41,9 @@ TOKEN = secrets.token_urlsafe(24)  # new on every start; only pages this server 
 DASHBOARD_DECISIONS = {"approve", "revise", "abort", "explain"}
 # pipeline order and the label each artifact gets in the viewer
 DOC_ORDER = ["task.md", "analysis.md", "analysis-explained.md", "plan.md", "plan-explained.md", "impl-report.md", "walkthrough.md",
-             "changes.diff", "test-report.md", "review.md", "review-explained.md", "pr.md", "pr-explained.md", "closeout.md"]
+             "human-steps.md", "changes.diff", "test-report.md", "review.md", "review-explained.md", "pr.md", "pr-explained.md", "closeout.md"]
 DOC_LABELS = {"task.md": "Task", "analysis.md": "Analysis", "analysis-explained.md": "Analysis, simply", "plan.md": "Plan", "plan-explained.md": "Plan, simply",
-              "impl-report.md": "Implementation", "walkthrough.md": "Walkthrough", "changes.diff": "Changes", "test-report.md": "Tests",
+              "impl-report.md": "Implementation", "walkthrough.md": "Walkthrough", "human-steps.md": "Your steps", "changes.diff": "Changes", "test-report.md": "Tests",
               "review.md": "Review", "review-explained.md": "Review, simply", "pr.md": "Pull request",
               "pr-explained.md": "Pull request, simply",
               "closeout.md": "Close-out"}
@@ -98,6 +98,9 @@ def doc_summary(name, text):
             v = verdicts[-1] if verdicts else ""
             tone = "good" if v.startswith("ship") else "bad" if v.startswith("rework") else "warn" if v else "neutral"
             return " · ".join(b for b in [v, ", ".join(counts)] if b), tone
+        if name == "human-steps.md":
+            n = len(re.findall(r"^\s*[-*] \[[ xX]\]", text, M))
+            return (f"{n} step{'s' if n != 1 else ''}" if n else ""), "warn"
         if name == "task.md":
             m = re.search(r"/issues/(\d+)", text)
             if m:
@@ -304,7 +307,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(answers, list):
                 return reply(400, error="answers must be a list")
             cmd += ["--answers", json.dumps(answers)]  # adlc.py checks them against the gate's follow-ups
-        self.run_adlc(reply, cmd)
+        # Done at a your-turn gate runs its check (adlc.py allows it 120 s), so it gets longer than other answers
+        self.run_adlc(reply, cmd, timeout=150 if decision == "approve" else 20)
 
     def hold(self, reply, route, project, tid, q, note):
         """Hold a task (it depends on another task, or needs a test only a human can do), or release it."""
@@ -326,13 +330,15 @@ class Handler(BaseHTTPRequestHandler):
             cmd += ["--by", "dashboard"]
         self.run_adlc(reply, cmd)
 
-    def run_adlc(self, reply, cmd):
+    def run_adlc(self, reply, cmd, timeout=20):
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=20, encoding="utf-8", errors="replace")
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
         except subprocess.TimeoutExpired:
             return reply(500, error="recording it timed out")
         if r.returncode != 0:
             msg = (r.stderr or r.stdout).strip().removeprefix("adlc: ")
+            if msg.startswith("Not done yet:"):
+                return reply(409, error=msg)  # a your-turn check that failed: its output, as it stands
             # adlc.py writes for the session; after the ";" come instructions only the session can follow
             return reply(409, error=msg.split("; ")[0].rstrip(".") + ".")
         return reply(200, ok=True, message=r.stdout.strip())

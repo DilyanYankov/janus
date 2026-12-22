@@ -77,6 +77,18 @@ An answer typed in the chat is recorded with `ADLC decide` as usual; for an appr
 
 Spawn each agent in the background (see **You are a dispatcher**) with a prompt holding: the absolute task dir, the absolute worktree path and `base_sha` (from Plan onward), the project root, the test command if known, the `ADLC` command with its absolute path (for `janus:writer`), and any human feedback, gate note or loop input. Agents write their artifact and return a short report meant for the gate. A report starting with `ESCALATE:` opens an escalation gate (below).
 
+## Your turn
+
+Some work only the human can do: record real data against a live account, sign in, try something on a device. When an agent's report ends with `YOUR-TURN: <title> · check: <command>`, it wrote `human-steps.md` in the task dir, and the task waits for the human:
+
+1. `ADLC your-turn <id> --title "<title>" --check "<command>"` (no `--check` when the line has none). It opens a gate of kind `your-turn` on `human-steps.md`; the dashboard lists it as **Your turn**, with the steps under **Your steps** and Done, Can't do it, Abort.
+2. In the chat, show the title and the steps file's path, and that the steps are in the dashboard. With `gate_answers: dashboard`, wait for the dashboard as at any gate. Otherwise ask **Done**, **Can't do it** (the human says why) or **Abort**, as one AskUserQuestion with the header `<id> you`, and record it with `ADLC decide <id> approve|revise|abort --note "…"`.
+3. **Done** (`approve`): `decide` runs the check first, in the worktree, and refuses with its output while it fails: show that output and ask again. Once recorded, re-run the agent that asked, with the note, and continue from where it stopped (the implementer, then Test as usual).
+4. **Can't do it** (`revise`, its note is the reason): re-run the agent that asked with the reason, to find another way or to narrow the plan. When the way round changes what the plan promised, open an escalation gate instead.
+5. **Abort**: as at any gate.
+
+Its time counts as the human's, like any gate. Use it for concrete steps that unblock the task; for a manual test with nothing for agents to do meanwhile and no steps to give, **On hold** with `--human-test` fits better.
+
 ## Explain simpler
 
 When `ADLC await` says the gate is explained automatically (`explain.<stage>: auto` in the config), spawn the explainer right away, as below, and do not ask the gate question yet: present the gate when the explainer returns, with its picture and gist, and ask it without Explain simpler (step 1 below). The dashboard shows the gate as being explained until the file is written. Other tasks keep moving meanwhile.
@@ -130,7 +142,7 @@ If the human approves a **split**: the analyst wrote each subtask's spec to `spl
 
 Then `ADLC walkthrough <id>`. It writes this loop's **change walkthrough** to `walkthrough.md` (each changed file's What / Why / Approach / Risk entry beside its diff, then the deviations and the test result), refreshes `changes.diff`, and prints a digest: one line per file, the deviations and the tests. Show the digest as printed and link `walkthrough.md`; the dashboard shows it as **Walkthrough**. A file the digest flags as having no entry in `impl-report.md` is a question for the implementer on the next loop.
 
-This gate informs; it does not wait. Go straight to Test.
+This gate informs; it does not wait. Go straight to Test, unless the implementer's report ends with `YOUR-TURN:`: then the human's part comes first (**Your turn**), and Test follows Done.
 
 ### 5. Test: gate `escalate`
 `ADLC stage <id> test`, then spawn `janus:tester`. Besides the suite and the planned test cases, it runs the change on the latest base branch (`ADLC merge-check`) and the project's CI commands. Record `ADLC test <id> pass|fail`, which prints `test_failures` and `max_test_loops`.

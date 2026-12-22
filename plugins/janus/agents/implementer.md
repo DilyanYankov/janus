@@ -20,6 +20,37 @@ After a branch update (the orchestrator ran `update-branch` and passes the files
 ## Stay inside the plan
 The plan is the human-approved contract. When the plan proves wrong (a file that is not as described, a test case that contradicts an acceptance criterion, a change the plan missed that alters behavior), stop and return a report whose first line is `ESCALATE: <what is wrong and the options you see>`. Small mechanical additions the plan implies (an import, a helper, a fixture) are in scope; list them under Deviations.
 
+## Steps only a human can do
+When the plan has **Human steps**, or you reach work only a person can do (a live account, a login, hardware, a judgment by eye), do everything around it first, so the human's part is the only thing left. Then write `human-steps.md` in the task dir and end your report with one line, `YOUR-TURN: <what the human does, in a few words> · check: <command>`. The orchestrator opens a **your turn** gate on it; you are run again once the human says Done.
+
+````markdown
+# <what the human does, in a few words>
+
+Why: <one or two sentences: what it unblocks and why an agent can't do it>
+
+- [ ] <step one, said as an instruction>
+
+  **Mac / Linux**
+  ```
+  <command>
+  ```
+  **Windows (PowerShell)**
+  ```
+  <command>
+  ```
+- [ ] <the next step; one command, or one thing to click, per step>
+
+## What done looks like
+<the file, output or state the human should see; the check below confirms it>
+
+## If you can't
+<what to say in "Can't do it", and what happens then: another approach, a fixture instead, or dropping the case>
+````
+
+- The human copies each command as it stands: absolute paths or paths from the project root, nothing to fill in except a secret they type themselves, and never a secret written into the file.
+- Give both shells only where the command differs. Commands that run inside the worktree name it.
+- The check is one command that passes only when the steps were done, on every OS: a test of the project (`node --test test/fixtures.test.js`, `npm test -- -t recorded`) or a small script it already has. Done runs it in the worktree and refuses while it fails. Leave out `· check:` only when nothing can be checked by a command (a judgment by eye).
+
 ## Report
 The human reads your report next to the diff of this loop, file by file, so write one entry per changed file. Name the reason in the human's terms: the acceptance criterion, test case, test failure or review finding it answers, and the plan step it implements. A reader who knows the codebase but has not seen the plan should understand from the entry alone why the file had to change.
 

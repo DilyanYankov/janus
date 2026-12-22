@@ -125,6 +125,24 @@ class Server(JanusTest):
         self.assertIn("already answered", body["error"])
         self.assertNotIn(";", body["error"], "instructions meant for the session are cut off")
 
+    def test_your_turn_shows_its_steps_and_done_shows_a_failed_check(self):
+        tid = self.new_task()
+        self.ok("stage", tid, "implement")
+        self.write(tid, "human-steps.md", "# Record\n\n- [ ] One\n- [ ] Two; then three\n")
+        check = f'"{sys.executable}" -c "print(\'no fixture; record it first\'); raise SystemExit(1)"'
+        self.ok("your-turn", tid, "--title", "Record", "--check", check)
+        task = next(t for p in json.loads(self.request("GET", "/api/state")[1])["projects"]
+                    if p["path"] == str(self.project) for t in p["tasks"])
+        doc = next(d for d in task["docs"] if d["name"] == "human-steps.md")
+        self.assertEqual((doc["label"], doc["summary"]), ("Your steps", "2 steps"))
+        q = f"/api/artifact?project={self.project}&id={tid}&name=human-steps.md"
+        self.assertEqual(self.request("GET", q)[0], 200)
+        status, body = self.decide(tid, "approve")
+        self.assertEqual(status, 409)
+        self.assertTrue(body["error"].startswith("Not done yet"), body["error"])
+        self.assertIn("no fixture; record it first", body["error"], "the output is not cut at its ;")
+        self.assertEqual(self.state(tid)["status"], "awaiting-human")
+
     def test_bad_answers_are_refused_before_anything_runs(self):
         tid = self.new_task()
         self.at_gate(tid)
