@@ -130,8 +130,9 @@ Then `ADLC walkthrough <id>`. It writes this loop's **change walkthrough** to `w
 This gate informs; it does not wait. Go straight to Test.
 
 ### 5. Test: gate `escalate`
-`ADLC stage <id> test`, then spawn `janus:tester`. Record `ADLC test <id> pass|fail`, which prints `test_failures` and `max_test_loops`.
-- **pass**: go to Review.
+`ADLC stage <id> test`, then spawn `janus:tester`. Besides the suite and the planned test cases, it runs the change on the latest base branch (`ADLC merge-check`) and the project's CI commands. Record `ADLC test <id> pass|fail`, which prints `test_failures` and `max_test_loops`.
+- **pass**, with the report's `Latest base:` line `current`, or clean with passing tests: go to Review. The report's CI risks go to the reviewer with the rest.
+- **pass, but the latest base conflicts or fails**: the change is sound, but it collides with newer work on the base. Open an escalation gate with the tester's follow-up: `ADLC await <id> --gate escalation --question "<id> collides with the latest <base>: <the Latest base line>" --artifact test-report.md --followups <task dir>/test-followups.json`. After Continue, the `base` follow-up decides: **Update now**: `ADLC update-branch <id>`, which moves the worktree to the latest base and prints the files left with conflict markers; then back to Implement with that list, and the implementer resolves them. **Go on**: to Review; say in the chat that the PR will need the update. Abort ends the task as at any gate.
 - **fail with failures < max_test_loops**: back to Implement with `test-report.md`.
 - **fail at the limit**: escalation gate. Show the failure diagnosis and offer: allow more loops, back to Plan (revise), or abort.
 

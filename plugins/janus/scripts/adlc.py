@@ -1098,6 +1098,105 @@ def cmd_snapshot(a):
     print(f"{a.id} snapshot {tree[:12]}")
 
 
+# A throwaway commit object for the merge check; never on a branch, so it needs no real author.
+SCRATCH_IDENTITY = {"GIT_AUTHOR_NAME": "Janus", "GIT_AUTHOR_EMAIL": "janus@localhost",
+                    "GIT_COMMITTER_NAME": "Janus", "GIT_COMMITTER_EMAIL": "janus@localhost"}
+
+
+def _latest_base(root, cfg):
+    """The base branch as it is now: (ref, sha), from origin when there is one."""
+    base = cfg["base_branch"]
+    git("fetch", "origin", base, cwd=root, check=False)
+    has_remote = git("rev-parse", "--verify", "--quiet", f"origin/{base}", cwd=root, check=False)
+    ref = f"origin/{base}" if has_remote else base
+    return ref, git("rev-parse", ref, cwd=root)
+
+
+def _conflicts(cwd):
+    return [f for f in git("diff", "--name-only", "--diff-filter=U", cwd=cwd, check=False).splitlines() if f]
+
+
+def _merge_dir(st):
+    return pathlib.Path(st["worktree"]).with_name(f"{st['id']}-merge")
+
+
+def _remove_merge_dir(root, d):
+    if d.exists():
+        git("worktree", "remove", "--force", str(d), cwd=root, check=False)
+    if d.exists():
+        shutil.rmtree(d, ignore_errors=True)
+    git("worktree", "prune", cwd=root, check=False)
+
+
+def cmd_merge_check(a):
+    """Put the task's change on the latest base branch in a throwaway worktree, so the tester can run
+    the tests where the PR will land. Prints JSON; --cleanup removes the throwaway worktree."""
+    root = project_root(a.project)
+    st = derive(root, a.id)
+    wt = _require_worktree(st)
+    d = _merge_dir(st)
+    _remove_merge_dir(root, d)
+    if a.cleanup:
+        print(f"{a.id} merge check removed")
+        return
+    ref, sha = _latest_base(root, load_config(root))
+    out = {"base": ref, "base_sha": sha, "behind": 0, "conflicts": [], "dir": None}
+    out["behind"] = int(git("rev-list", "--count", f"{st['base_sha']}..{sha}", cwd=root) or 0)
+    if not out["behind"]:
+        result = "current"
+    else:
+        change = git("commit-tree", _worktree_tree(wt), "-p", st["base_sha"], "-m", f"{a.id} merge check",
+                     cwd=wt, env=SCRATCH_IDENTITY)
+        git("worktree", "add", "--detach", str(d), sha, cwd=root)
+        git("cherry-pick", "--no-commit", change, cwd=d, check=False)
+        out["conflicts"] = _conflicts(d)
+        if out["conflicts"]:
+            _remove_merge_dir(root, d)
+            result = "conflicts"
+        else:
+            git("reset", "-q", cwd=d)  # the change as plain edits on the new base, like the task's worktree
+            out["dir"], result = str(d), "clean"
+    append_event(root, a.id, {"ev": "set", "key": "metrics.merge_check", "value": result})
+    out["result"] = result
+    print(json.dumps(out, indent=2))
+
+
+def cmd_update_branch(a):
+    """Move the task's worktree to the latest base branch and put its uncommitted change back on top.
+    Conflicting files keep both sides between conflict markers; base_sha follows, so diffs stay the task's own."""
+    root = project_root(a.project)
+    st = _not_on_hold(root, a.id, "update its branch")
+    wt = _require_worktree(st)
+    if git("rev-parse", "HEAD", cwd=wt) != st["base_sha"]:
+        die(f"{a.id}'s branch has commits of its own; update it by hand (git -C {wt} merge <base>)")
+    ref, sha = _latest_base(root, load_config(root))
+    if sha == st["base_sha"]:
+        print(json.dumps({"base": ref, "base_sha": sha, "behind": 0, "conflicts": []}))
+        return
+    r = subprocess.run(["git", "merge-base", "--is-ancestor", st["base_sha"], sha], cwd=wt, capture_output=True)
+    if r.returncode:
+        die(f"{ref} no longer contains {a.id}'s base commit (rewritten history); update the branch by hand")
+    behind = int(git("rev-list", "--count", f"{st['base_sha']}..{sha}", cwd=wt))
+    dirty = bool(git("status", "--porcelain", cwd=wt))
+    if dirty:
+        git("stash", "push", "--include-untracked", "-m", f"janus {a.id}: before update-branch", cwd=wt)
+    git("merge", "--ff-only", "-q", sha, cwd=wt)
+    conflicts, backup = [], None
+    if dirty:
+        popped = subprocess.run(["git", "stash", "pop"], cwd=wt, capture_output=True, text=True,
+                                encoding="utf-8", errors="replace")
+        if popped.returncode:
+            conflicts = _conflicts(wt)
+            if not conflicts:
+                die(f"{a.id}: the change could not be put back on {ref}: {popped.stderr.strip()} "
+                    f"It is kept in `git -C {wt} stash list`.")
+            git("reset", "-q", cwd=wt)  # leave the markers as plain edits; the stash stays as a backup
+            backup = "stash@{0}"
+    append_event(root, a.id, {"ev": "set", "key": "base_sha", "value": sha})
+    print(json.dumps({"base": ref, "base_sha": sha, "behind": behind, "conflicts": conflicts,
+                      "backup": backup}, indent=2))
+
+
 def cmd_diff(a):
     """Diff of the worktree against the last snapshot (--since-snapshot) or the base commit.
     Always refreshes <task dir>/changes.diff with the full change against the base."""
@@ -1452,6 +1551,15 @@ def main():
     s = sub.add_parser("worktree", help="create the task's branch and git worktree")
     s.add_argument("id")
     s.set_defaults(fn=cmd_worktree)
+
+    s = sub.add_parser("merge-check", help="the task's change on the latest base branch, in a throwaway worktree")
+    s.add_argument("id")
+    s.add_argument("--cleanup", action="store_true", help="remove the throwaway worktree")
+    s.set_defaults(fn=cmd_merge_check)
+
+    s = sub.add_parser("update-branch", help="move the task's worktree to the latest base, keeping its change")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_update_branch)
 
     s = sub.add_parser("snapshot", help="record the worktree's current state (before an implement loop)")
     s.add_argument("id")

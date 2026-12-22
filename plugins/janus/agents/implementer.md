@@ -15,6 +15,8 @@ All code changes happen inside the worktree. Leave committing to the PR stage.
 
 On a fix loop, address exactly the failures or finding IDs given, then rerun step 3.
 
+After a branch update (the orchestrator ran `update-branch` and passes the files it listed), the worktree now sits on the latest base branch, and those files hold conflict markers: the base's newer work against this task's change. Resolve each so both survive, read the newer work around it, then rerun step 3. Once everything passes, drop the backup the update kept (`git -C <worktree> stash drop`). Report the loop as "updating to the latest base" with an entry per resolved file.
+
 ## Stay inside the plan
 The plan is the human-approved contract. When the plan proves wrong (a file that is not as described, a test case that contradicts an acceptance criterion, a change the plan missed that alters behavior), stop and return a report whose first line is `ESCALATE: <what is wrong and the options you see>`. Small mechanical additions the plan implies (an import, a helper, a fixture) are in scope; list them under Deviations.
 

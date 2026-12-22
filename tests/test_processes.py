@@ -84,6 +84,85 @@ class Worktrees(JanusTest):
         self.assertIn("has no worktree yet", self.refused("diff", tid))
 
 
+class LatestBase(JanusTest):
+    """The base branch moves on while a task works: merge-check tests the change there, update-branch moves it."""
+    use_git = True
+
+    def setUp(self):
+        super().setUp()
+        (self.project / "app.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-m", "app")
+        self.tid = self.new_task("Change two")
+        self.wt = self.ok("worktree", self.tid).json()["worktree"]
+        self.edit(self.wt, "app.txt", "one\nTWO\nthree\n")
+        self.edit(self.wt, "added.txt", "new file of the task\n")
+
+    def edit(self, where, name, text):
+        with open(os.path.join(where, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def base_moves(self, name, text):
+        self.edit(self.project, name, text)
+        git(self.project, "add", "-A")
+        git(self.project, "commit", "-m", f"base changes {name}")
+
+    def test_nothing_to_do_while_the_base_stands_still(self):
+        out = self.ok("merge-check", self.tid).json()
+        self.assertEqual((out["result"], out["behind"], out["dir"]), ("current", 0, None))
+        self.assertEqual(self.state(self.tid)["metrics"]["merge_check"], "current")
+        self.assertEqual(self.ok("update-branch", self.tid).json()["behind"], 0)
+
+    def test_merge_check_puts_the_change_on_the_new_base(self):
+        self.base_moves("other.txt", "from another PR\n")
+        out = self.ok("merge-check", self.tid).json()
+        self.assertEqual((out["result"], out["behind"], out["conflicts"]), ("clean", 1, []))
+        d = out["dir"]
+        with open(os.path.join(d, "app.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "one\nTWO\nthree\n")
+        self.assertTrue(os.path.exists(os.path.join(d, "other.txt")), "the base's new work is there")
+        self.assertTrue(os.path.exists(os.path.join(d, "added.txt")), "and so is the task's new file")
+        self.assertEqual(git(self.wt, "status", "--porcelain").count("other.txt"), 0, "the task's worktree is untouched")
+        self.ok("merge-check", self.tid, "--cleanup")
+        self.assertFalse(os.path.exists(d))
+        self.assertNotIn(d, git(self.project, "worktree", "list"))
+
+    def test_merge_check_reports_conflicts(self):
+        self.base_moves("app.txt", "one\nzwei\nthree\n")
+        out = self.ok("merge-check", self.tid).json()
+        self.assertEqual((out["result"], out["conflicts"], out["dir"]), ("conflicts", ["app.txt"], None))
+        self.assertEqual(self.state(self.tid)["metrics"]["merge_check"], "conflicts")
+
+    def test_update_branch_moves_the_task_onto_the_new_base(self):
+        self.base_moves("other.txt", "from another PR\n")
+        new_base = git(self.project, "rev-parse", "HEAD")
+        out = self.ok("update-branch", self.tid).json()
+        self.assertEqual((out["behind"], out["conflicts"], out["base_sha"]), (1, [], new_base))
+        self.assertEqual(git(self.wt, "rev-parse", "HEAD"), new_base)
+        self.assertEqual(self.state(self.tid)["base_sha"], new_base)
+        diff = self.ok("diff", self.tid, "--stat").out
+        self.assertIn("app.txt", diff)
+        self.assertIn("added.txt", diff)
+        self.assertNotIn("other.txt", diff, "the diff stays the task's own")
+
+    def test_update_branch_leaves_conflict_markers_and_a_backup(self):
+        self.base_moves("app.txt", "one\nzwei\nthree\n")
+        out = self.ok("update-branch", self.tid).json()
+        self.assertEqual((out["conflicts"], out["backup"]), (["app.txt"], "stash@{0}"))
+        with open(os.path.join(self.wt, "app.txt"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("<<<<<<<", text)
+        self.assertIn("TWO", text)
+        self.assertIn("zwei", text)
+        self.assertTrue(os.path.exists(os.path.join(self.wt, "added.txt")))
+        self.assertEqual(git(self.wt, "diff", "--name-only", "--diff-filter=U"), "", "no half-done merge state")
+
+    def test_update_branch_refuses_a_branch_with_commits(self):
+        git(self.wt, "add", "-A")
+        git(self.wt, "commit", "-m", "task work")
+        self.assertIn("has commits of its own", self.refused("update-branch", self.tid))
+
+
 class Cli(JanusTest):
     def test_errors_and_non_ascii_text_survive_a_real_process(self):
         tid = self.new_task("Café ☕ menu")

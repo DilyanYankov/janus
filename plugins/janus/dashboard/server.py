@@ -80,7 +80,11 @@ def doc_summary(name, text):
             if not r:
                 return "", "neutral"
             total = f" {c.group(1)}/{int(c.group(1)) + int(c.group(2))}" if c else ""
-            return f"{r.group(1)}{total}", "good" if r.group(1) == "PASS" else "bad"
+            base = re.search(r"^Latest base:\s*(.+?)\s*$", text, M)
+            collides = base and re.search(r"conflict|tests fail", base.group(1))
+            note = " · collides with the latest base" if collides else ""
+            tone = "bad" if r.group(1) != "PASS" else "warn" if collides else "good"
+            return f"{r.group(1)}{total}{note}", tone
         if name == "review.md":
             verdicts = re.findall(r"^Verdict:\s*(.+?)\s*$", text, M)
             sev = {}
