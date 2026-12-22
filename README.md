@@ -117,7 +117,17 @@ plugins/janus/
   scripts/adlc.py                   state and metrics CLI, the only writer of .adlc/ state
   scripts/session_hook.py
   dashboard/                        server.py + index.html
+tests/                              the test suite
+.github/workflows/tests.yml         runs the tests on macOS, Linux and Windows
 ```
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+No packages to install: the tests use Python's standard library, like Janus itself (Python 3.9 or later). They run `adlc.py` against a scratch project with a fake clock, so stage and wait times are checked to the second, and start the dashboard server on a free port. GitHub Actions runs them on every pull request.
 
 ## Roadmap
 
