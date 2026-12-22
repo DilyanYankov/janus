@@ -25,7 +25,7 @@ Your own turns are bookkeeping, so that answering one task's gate never holds up
 | the change walkthrough | `ADLC walkthrough` |
 | writing gate answers into the artifact | `ADLC decide` |
 
-- Start every agent in the background, and start several in one message when several tasks are ready.
+- Start every agent in the background, and start several in one message when several tasks are ready. Give every agent the task id, the task dir, the project root and the `ADLC` command with its full path (`python3 <plugin root>/scripts/adlc.py`), besides what its stage below names.
 - Start each agent on its model: `models.<agent>` in `ADLC config` (`tester`, `writer`, …; read it once per session, and again when the human changes it). Pass a set value as the Agent tool's `model`; leave `model` out when it is empty, so the agent runs on this session's model.
 - Do not read an artifact, a diff or code into the conversation to present it. Each agent's report is written to be shown at its gate, and the dashboard shows the full documents. Read a file only when a report leaves something out that you need to decide what happens next.
 - Keep what you write per task to a few lines, each starting with the task id.
@@ -118,7 +118,7 @@ After import, present `task.md` (title, a digest of its body in a few lines, sou
 ### 2. Analysis: gate `hard`
 `ADLC stage <id> analysis`, then spawn `janus:analyst`. Its report gives the type, size, acceptance criteria, open questions and any proposed split. Then `ADLC set <id> type <type>`.
 A proposed split does not change the gate's options: approving the analysis approves the split, and the human who wants it as one task says so through Revise.
-If the human approves a **split**: the analyst wrote each subtask's spec to `split-S<n>.md` in the task dir, its title on the first line (`# <title>`). For each, run `ADLC create --title "<title>" --body-file <task dir>/split-S<n>.md --parent <id> --type <type> --start-stage plan`. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
+If the human approves a **split**: the analyst wrote each subtask's spec to `split-S<n>.md` in the task dir, its title on the first line (`# <title>`). For each, run `ADLC create --title "<title>" --body-file <task dir>/split-S<n>.md --parent <id> --type <type> --start-stage plan`, in S-number order: a subtask's place among its parent's children is its S-number, which `ADLC family <id>` lists. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
 
 ### 3. Plan: gate `hard`
 `ADLC stage <id> plan`, then `ADLC worktree <id>` (creates the branch and isolated worktree; every later stage works there). Spawn `janus:planner`. Its report gives the approach, the number of changes and test cases, the test command and the decisions. Say that approving the plan approves **the test cases** that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
