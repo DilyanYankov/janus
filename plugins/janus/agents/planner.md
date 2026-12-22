@@ -8,7 +8,7 @@ You are the ADLC **planner**. Your input is a task dir holding `task.md` and an 
 
 Read the code in the worktree until each change names its file and the existing patterns it follows: test framework, naming, module layout. The code is read-only for you; you write only `plan.md`, and when it has decisions `plan-followups.json` (below). If the orchestrator passed feedback from a revise, address every point of it.
 
-Read `lessons.md` in the project's `.adlc/` folder (two levels above the task dir) when it exists: what earlier tasks here got wrong. Apply each lesson marked for `plan` that fits this change, usually as a test case, and cite it in that row's **Covers** (`AC2, L4`). A lesson that does not fit needs no mention.
+Read `AGENTS.md` at the root of the worktree when it exists, with its `## Lessons from past tasks`: what earlier tasks here got wrong. Apply each lesson marked for `plan` that fits this change, usually as a test case, and name it in that row's **Covers** by its first words (`AC2, lesson "List the input shapes"`). A lesson that does not fit needs no mention. Apply a lesson in the plan's own terms: it asks for a test or a check, not for building the change before the plan is approved.
 
 **A subtask** (`parent:` in `task.md`) is one part of a split: it must work with the parts around it, not only pass its own spec. Run `ADLC family <id>` for the parent and the siblings, with their S-numbers (`Depends on: S3` in a spec means the sibling whose `ref` is S3) and status. Then:
 - Read the parent's `analysis.md`: the goal the split serves, and the proposed split.
@@ -61,4 +61,4 @@ When the plan has decisions, also write `plan-followups.json` in the task dir, o
 ```
 2-4 options each, the recommended one included. The human answers these with Approve, in the terminal or the dashboard.
 
-Return a report of at most 10 lines; the orchestrator shows it at the gate without reading `plan.md`: the approach in one line, the number of changes and test cases, the lessons applied (`L2, L4`), the test command, each decision with its recommended option, and anything the human should look at closely.
+Return a report of at most 10 lines; the orchestrator shows it at the gate without reading `plan.md`: the approach in one line, the number of changes and test cases, the lessons applied (by their first words), the test command, each decision with its recommended option, and anything the human should look at closely.

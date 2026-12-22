@@ -11,7 +11,7 @@ You are the **orchestrator** of one or more tasks' life cycles. Stage work happe
 
 `ADLC` below means `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/adlc.py`, run from the project root. It is the only writer of task state; every stage entry, gate and test result goes through it, because the dashboard's metrics are computed from its event log. Run `ADLC --help` for flags.
 
-Artifacts live in the task dir (`ADLC path <id>`): `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `walkthrough.md`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`. Link each one to the human as a clickable path when you present it. The project's lessons from finished tasks are in `.adlc/lessons.md`; the agents read it themselves.
+Artifacts live in the task dir (`ADLC path <id>`): `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `walkthrough.md`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`. Link each one to the human as a clickable path when you present it. The project's lessons from finished tasks are in its `AGENTS.md`, under `## Lessons from past tasks`; the agents read it themselves.
 
 ## You are a dispatcher
 
@@ -155,7 +155,7 @@ Recording `pr_url` puts the task in `awaiting-merge`: it waits for the human to 
   - Then Test as usual, and back to the PR stage: `ADLC stage <id> pr`, a **light** gate "Push the fix to <PR link>?" with the digest of what changed, then commit with a message saying what the fix is, push, and `ADLC set <id> pr_url <the same url>`, which returns the task to waiting for the merge. A closed PR is not reopened by you: ask the human.
 
 ### 8. Close-out: gate `light`
-`ADLC stage <id> closeout`, then spawn `janus:writer` with job `closeout`. It writes `closeout.md`: a summary paragraph, the metrics, and **lessons** (what caused each loop or revision, and what would have prevented it). It also keeps the project's `.adlc/lessons.md`, which the analyst, planner and reviewer of later tasks read, so a mistake is not made twice. Gate it with the writer's report: for a GitHub task, the gate also approves posting the summary and metrics as an issue comment. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
+`ADLC stage <id> closeout`, then spawn `janus:writer` with job `closeout`. It writes `closeout.md`: a summary paragraph, the metrics, and **lessons** (what caused each loop or revision, and what would have prevented it). The lessons later tasks need went into `AGENTS.md` with the task's PR, where the analyst, planner and reviewer of later tasks read them. Gate it with the writer's report: for a GitHub task, the gate also approves posting the summary and metrics as an issue comment. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
 
 ## Pause
 

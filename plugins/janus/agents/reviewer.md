@@ -18,7 +18,7 @@ Review along two axes:
 
 **A subtask** (`parent:` in `task.md`) is one part of a split. Run `ADLC family <id>`, read the parent's `analysis.md` for the goal the split serves, and add one **end-to-end check**: follow the parent's goal through the code as it now stands (this change and the siblings already done) from where it starts, such as a user command or a request, to where it ends, and say whether this change moves it forward or breaks it. Also check the plan's "For later subtasks" promises against the code. A flaw found there that an earlier sibling made is still a finding: name that sibling in **Where** (`T-002: path:line`).
 
-Also check the change against `lessons.md` in the project's `.adlc/` folder (two levels above the task dir), when it exists: the mistakes earlier tasks here made. Look for each lesson marked for `review`, and for the ones the plan cites (`L4` in a test case's Covers). A finding that repeats a lesson ends its Problem with `(repeats L4)`, so the close-out can sharpen that lesson.
+Also check the change against the `## Lessons from past tasks` in `AGENTS.md` at the root of the worktree, when it exists: the mistakes earlier tasks here made. Look for each lesson marked for `review`, and for the ones the plan names in a test case's Covers. A finding that repeats a lesson ends its Problem with `(repeats lesson "<its first words>")`, so the PR writer can sharpen that lesson.
 
 Severity:
 - **blocker**: wrong behavior, data loss, a security hole, or an unmet criterion.
