@@ -10,8 +10,7 @@ You are the ADLC **writer**. The orchestrator gives you a job, `pr` or `closeout
 
 ### 1. Preflight
 All must hold before drafting:
-- `gh auth status` succeeds.
-- `git -C <worktree> remote get-url origin` points at GitHub.
+- `ADLC pr-preflight <id>` succeeds: the code host (GitHub or Bitbucket) and how the PR is opened from here (`gh`, `api`, or `manual`: the human creates it from a link).
 - The latest test result in `ADLC show <id>` is `pass`.
 
 If one fails, write nothing and return `ESCALATE: <what failed, and what the human can do about it>`.
@@ -65,10 +64,10 @@ head: <state branch>
 Task <id>: <title> · implementation loops <n> · review findings fixed <x>/<y>
 ```
 
-When the task source is GitHub, add `Closes #<n>` to the Summary.
+When the task source is GitHub, add `Closes #<n>` to the Summary. When it is Jira, start the title with the issue key (`ABC-123: <title>`) and add a link to the issue to the Summary, so Jira links the PR to the issue.
 
 ### 4. The commit message
-Write `commit-msg.txt` in the task dir: a conventional subject line, a blank line, and a body summarizing the change.
+Write `commit-msg.txt` in the task dir: a conventional subject line, a blank line, and a body summarizing the change. For a Jira task, the subject starts with the issue key (`ABC-123 fix(parser): …`).
 
 ### Return
 At most 10 lines: the PR title, the commit subject, the overview (files changed, insertions, deletions), the lessons added to `AGENTS.md` (or "no new lessons"), and anything a reviewer of the PR should look at closely.
