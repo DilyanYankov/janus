@@ -23,7 +23,6 @@ import re
 import secrets
 import socketserver
 import subprocess
-import shutil
 import sys
 import threading
 import time
@@ -101,9 +100,12 @@ def doc_summary(name, text):
             return " · ".join(b for b in [v, ", ".join(counts)] if b), tone
         if name == "task.md":
             m = re.search(r"/issues/(\d+)", text)
-            return f"issue #{m.group(1)}" if m else "", "neutral"
+            if m:
+                return f"issue #{m.group(1)}", "neutral"
+            m = re.search(r"/browse/([A-Z][A-Z0-9_]+-\d+)", text)
+            return (m.group(1), "neutral") if m else ("", "neutral")
         if name == "closeout.md":
-            m = re.search(r"/pull/(\d+)", text)
+            m = re.search(r"/pull(?:-requests)?/(\d+)", text)
             return f"PR #{m.group(1)}" if m else "", "good"
         if name == "pr.md":
             return _frontmatter(text).get("title", "")[:60], "neutral"
@@ -374,8 +376,7 @@ def main():
     except OSError as e:
         print(f"port {a.port} unavailable ({e}); is the dashboard already running?", file=sys.stderr)
         sys.exit(2)
-    if shutil.which("gh"):
-        threading.Thread(target=follow_prs, daemon=True).start()
+    threading.Thread(target=follow_prs, daemon=True).start()  # GitHub through gh, Bitbucket through its API
     print(f"Janus dashboard on http://localhost:{a.port}", flush=True)
     srv.serve_forever()
 

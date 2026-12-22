@@ -28,7 +28,7 @@ claude plugin install janus@janus
 
 To try it in one session without installing: `claude --plugin-dir /path/to/janus/plugins/janus`.
 
-Requirements: `python3`, `git`, and for GitHub issues and the PR stage, `gh` logged in to GitHub.
+Requirements: `python3` and `git`. For GitHub issues and PRs on GitHub, `gh` logged in to GitHub; for Jira and Bitbucket Cloud, an Atlassian API token (see **Jira and Bitbucket**).
 
 On Windows, install Git for Windows (Claude Code needs Git Bash) and Python from the Microsoft Store: Janus runs `python3`, which the Store version provides and the python.org installer does not (it provides `python` and `py`). Check that `python3 --version` works in a new terminal before installing the plugin.
 
@@ -36,7 +36,7 @@ On Windows, install Git for Windows (Claude Code needs Git Bash) and Python from
 
 In the repo you want to work on:
 
-1. Run `/janus:run`. On first use it asks where tasks come from: a local inbox folder (`.adlc/inbox/`, one `.md` file per task) or the repo's GitHub issues. It then shows a menu of open and in-flight tasks, each with a description and a preview.
+1. Run `/janus:run`. On first use it asks where tasks come from: a local inbox folder (`.adlc/inbox/`, one `.md` file per task), the repo's GitHub issues, or Jira Cloud. It then shows a menu of open and in-flight tasks, each with a description and a preview.
 2. Run `/janus:dashboard` to open the live dashboard at http://localhost:4777.
 
 To resume a task, in any session, run `/janus:run T-002`. Each task gets its own branch and git worktree, so several can run in parallel:
@@ -67,6 +67,24 @@ With the GitHub source:
 - After the close-out gate, a summary with metrics is posted as an issue comment.
 
 Nothing is written to GitHub before the gate that approved it.
+
+## Jira and Bitbucket
+
+Janus works with Jira Cloud as the task source and Bitbucket Cloud as the code host, in any mix with GitHub: the task source is set at `init`, and the code host follows the `origin` remote. It reaches both through their REST APIs with Atlassian API tokens, read from the environment and never stored:
+
+| Variable | For |
+|---|---|
+| `JIRA_EMAIL` | your Atlassian account email |
+| `JIRA_API_TOKEN` | an API token from [id.atlassian.com → Security → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens) |
+| `BITBUCKET_API_TOKEN` | optional: an API token *with scopes* for Bitbucket Cloud (read repositories; read and write pull requests). Its email is `BITBUCKET_EMAIL`, else `JIRA_EMAIL` |
+
+Set up with `adlc.py init --source jira --site https://<yours>.atlassian.net`. Then:
+- `/janus:run ABC-123` imports that issue; several at once with `adlc.py intake-import ABC-1 ABC-2`. Janus imports only the keys you name; it doesn't search the project. The issue type sets the task type (Bug → bug, Story → feature).
+- The branch, the commit subject and the PR title start with the key (`adlc/ABC-123-…`), so Jira links them to the issue.
+- An approved split creates a Jira issue per subtask: sub-tasks under a story, task or bug, tasks under an epic.
+- After the close-out gate, the summary and metrics are posted as a comment on the issue. Janus doesn't change the issue's status.
+
+On Bitbucket, with `BITBUCKET_API_TOKEN` set, Janus opens the PR and follows it like a GitHub PR: merged, declined, failed builds, conflicts. Without it, git still pushes the branch, and Janus gives you a link to Bitbucket's new-PR form, filled in with the branch; you create the PR, paste its link back, and say when it merges. `adlc.py pr-preflight` shows which mode applies.
 
 ## Dashboard
 
@@ -101,7 +119,8 @@ Edit `.adlc/config.json`, or run `python3 plugins/janus/scripts/adlc.py config-s
 
 | Key | Default | |
 |---|---|---|
-| `task_source` | `{"type": "local", "path": ".adlc/inbox"}` | or `{"type": "github"}` |
+| `task_source` | `{"type": "local", "path": ".adlc/inbox"}` | or `{"type": "github"}`, or `{"type": "jira", "site": "https://<yours>.atlassian.net"}` (`child_type` names the issue type for subtasks under an epic; default `Task`) |
+| `code_host` | `{"type": "auto"}`: from the `origin` remote | `{"type": "github" or "bitbucket", "repo": "owner/name"}` when `origin` doesn't say |
 | `base_branch` | origin's default branch, else `main` | PRs target this |
 | `test_command` | discovered by the planner | e.g. `npm test` |
 | `max_test_loops` | `3` | Failed test runs before asking you |
@@ -138,7 +157,3 @@ python3 -m unittest discover -s tests
 ```
 
 No packages to install: the tests use Python's standard library, like Janus itself (Python 3.9 or later). They run `adlc.py` against a scratch project with a fake clock, so stage and wait times are checked to the second, and start the dashboard server on a free port. GitHub Actions runs them on every pull request.
-
-## Roadmap
-
-- Jira as a task source.

@@ -15,6 +15,7 @@ Global:
   ~/.adlc/registry.json        projects the dashboard watches
 """
 import argparse
+import base64
 import datetime as dt
 import hashlib
 import json
@@ -25,6 +26,9 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 try:
     import fcntl
@@ -41,6 +45,8 @@ HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
 
 DEFAULT_CONFIG = {
     "task_source": {"type": "local", "path": ".adlc/inbox"},
+    # where PRs go: auto reads the origin remote (github.com or bitbucket.org); or {"type", "repo": "owner/name"}
+    "code_host": {"type": "auto"},
     "base_branch": "main",
     "branch_prefix": "adlc/",
     "worktree_root": "",            # empty = <ADLC_HOME>/worktrees
@@ -108,6 +114,149 @@ def gh_repo(root, cfg):
 
 LABEL_TYPES = {"bug": "bug", "enhancement": "feature", "feature": "feature", "refactor": "refactor",
                "documentation": "docs", "docs": "docs", "chore": "chore", "spike": "spike"}
+
+
+# ---------- Jira (task source) and Bitbucket Cloud (code host) ----------
+# Both are reached through their REST APIs with an Atlassian API token, read from the environment and never
+# stored: JIRA_EMAIL + JIRA_API_TOKEN, and BITBUCKET_API_TOKEN (its email: BITBUCKET_EMAIL, else JIRA_EMAIL).
+
+JIRA_TYPES = {"bug": "bug", "story": "feature", "feature": "feature", "improvement": "feature",
+              "new feature": "feature", "epic": "feature", "spike": "spike", "chore": "chore",
+              "documentation": "docs"}
+JIRA_KEY = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
+BITBUCKET_API = "https://api.bitbucket.org/2.0"
+BITBUCKET_PR = re.compile(r"bitbucket\.org/([^/]+)/([^/]+)/pull-requests/(\d+)")
+
+
+class HttpError(Exception):
+    pass
+
+
+def _http(method, url, auth=None, body=None, timeout=30):
+    """JSON over HTTPS with basic auth (email, token). Raises HttpError with the status and the start of the reply."""
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={"Accept": "application/json"})
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
+    if auth:
+        req.add_header("Authorization", "Basic " + base64.b64encode(f"{auth[0]}:{auth[1]}".encode()).decode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        raise HttpError(f"HTTP {e.code} from {method} {url.split('?')[0]}: "
+                        f"{e.read().decode('utf-8', 'replace')[:300].strip()}")
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise HttpError(f"{method} {url.split('?')[0]}: {e}")
+    try:
+        return json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        raise HttpError(f"{method} {url.split('?')[0]} gave no JSON")
+
+
+def _env_auth(email_vars, token_var):
+    email = next((os.environ[v] for v in email_vars if os.environ.get(v)), None)
+    token = os.environ.get(token_var)
+    return (email, token) if email and token else None
+
+
+def _jira_site(cfg):
+    site = (cfg["task_source"].get("site") or "").rstrip("/")
+    if not site:
+        die("the jira source needs its site: adlc.py init --source jira --site https://<yours>.atlassian.net")
+    return site
+
+
+def _jira(cfg, method, path, body=None):
+    auth = _env_auth(["JIRA_EMAIL"], "JIRA_API_TOKEN")
+    if not auth:
+        die("Jira needs JIRA_EMAIL (your Atlassian account email) and JIRA_API_TOKEN (an API token from "
+            "https://id.atlassian.com/manage-profile/security/api-tokens) in the environment")
+    try:
+        return _http(method, f"{_jira_site(cfg)}/rest/api/2/{path}", auth, body)
+    except HttpError as e:
+        die(f"Jira: {e}")
+
+
+def _md_inline(t):
+    t = re.sub(r"`([^`]+)`", r"{{\1}}", t)
+    t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", t)
+    return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"[\1|\2]", t)
+
+
+def _md_to_jira(md):
+    """The Markdown Janus writes (headings, lists, tables, code, bold, links) as Jira wiki markup."""
+    sep = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
+    lines, out, code = md.splitlines(), [], False
+    for i, line in enumerate(lines):
+        if line.strip().startswith("```"):
+            out.append("{code}")
+            code = not code
+            continue
+        if code:
+            out.append(line)
+            continue
+        if sep.match(line) and "|" in line:
+            continue
+        if line.strip().startswith("|"):
+            cells = [_md_inline(c.strip()) for c in line.strip().strip("|").split("|")]
+            head = i + 1 < len(lines) and sep.match(lines[i + 1]) and "|" in lines[i + 1]
+            out.append(("||" + "||".join(cells) + "||") if head else ("|" + "|".join(cells) + "|"))
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*)$", line)
+        if m:
+            out.append(f"h{len(m.group(1))}. {_md_inline(m.group(2))}")
+            continue
+        m = re.match(r"^(\s*)([-*]|\d+\.)\s+(.*)$", line)
+        if m:
+            mark = "#" if m.group(2)[0].isdigit() else "*"
+            out.append(mark * (len(m.group(1)) // 2 + 1) + " " + _md_inline(m.group(3)))
+            continue
+        out.append(_md_inline(line))
+    return "\n".join(out)
+
+
+def _code_host(root, cfg):
+    """{"type": github | bitbucket | unknown, "repo": "owner/name", ...}: the config, filled in from origin."""
+    h = dict(cfg.get("code_host") or {})
+    if h.get("type", "auto") == "auto" or not h.get("repo"):
+        url = git("remote", "get-url", "origin", cwd=root, check=False) or ""
+        m = re.search(r"(github\.com|bitbucket\.org)[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+        if m:
+            if h.get("type", "auto") == "auto":
+                h["type"] = "github" if m.group(1) == "github.com" else "bitbucket"
+            h.setdefault("repo", f"{m.group(2)}/{m.group(3)}")
+    if h.get("type", "auto") == "auto":
+        h["type"] = "unknown"
+    return h
+
+
+def _bitbucket_auth():
+    return _env_auth(["BITBUCKET_EMAIL", "JIRA_EMAIL"], "BITBUCKET_API_TOKEN")
+
+
+def _bitbucket_pr_view(cfg, url):
+    m = BITBUCKET_PR.search(url)
+    if not m:
+        return {"error": f"not a Bitbucket PR link: {url}"}
+    auth = _bitbucket_auth()
+    if not auth:
+        return {"error": "no BITBUCKET_API_TOKEN: tell Janus when the PR merges (pr-check <id> --state merged)"}
+    api = ((cfg.get("code_host") or {}).get("api") or BITBUCKET_API).rstrip("/")
+    base = f"{api}/repositories/{m.group(1)}/{m.group(2)}/pullrequests/{m.group(3)}"
+    try:
+        pr = _http("GET", base, auth)
+        statuses = _http("GET", base + "/statuses?pagelen=100", auth).get("values", [])
+        diffstat = _http("GET", base + "/diffstat?pagelen=500", auth).get("values", [])
+    except HttpError as e:
+        return {"error": str(e)}
+    failed = sorted({s.get("name") or s.get("key") or "build" for s in statuses
+                     if s.get("state") in ("FAILED", "STOPPED")})
+    pending = any(s.get("state") == "INPROGRESS" for s in statuses)
+    return {"state": {"OPEN": "OPEN", "MERGED": "MERGED"}.get(pr.get("state"), "CLOSED"),
+            "mergeable": "CONFLICTING" if any("conflict" in (d.get("status") or "") for d in diffstat) else "MERGEABLE",
+            "checks": "fail" if failed else "pending" if pending else "pass" if statuses else "none",
+            "failed": failed}
 
 
 def project_root(explicit=None):
@@ -672,6 +821,10 @@ def cmd_init(a):
         cfg.setdefault("task_source", {})["path"] = a.source_path
     if a.source:
         cfg["task_source"]["type"] = a.source
+    if a.site:
+        cfg["task_source"]["site"] = a.site.rstrip("/")
+    if cfg["task_source"]["type"] == "jira" and not cfg["task_source"].get("site"):
+        die("the jira source needs --site https://<yours>.atlassian.net")
     if a.repo:
         cfg["task_source"]["repo"] = a.repo
     cfgf.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
@@ -719,6 +872,10 @@ def _excerpt(text):
 def cmd_intake_list(a):
     root = project_root(a.project)
     cfg = load_config(root)
+    if cfg["task_source"]["type"] == "jira":
+        print("[]")
+        print("Jira tasks come in by key: adlc.py intake-import ABC-123 ABC-124", file=sys.stderr)
+        return
     if cfg["task_source"]["type"] == "github":
         done = _imported_refs(root, "github")
         issues = json.loads(gh("issue", "list", "-R", gh_repo(root, cfg), "--state", "open", "--limit", "100",
@@ -774,14 +931,40 @@ def _import_github(root, cfg, ref):
     print(json.dumps({"id": tid, "dir": str(d), "issue": i["url"]}))
 
 
+def _import_jira(root, cfg, ref):
+    key = ref.strip().upper()
+    if not JIRA_KEY.match(key):
+        die(f"{ref} is not a Jira issue key (like ABC-123)")
+    if key in _imported_refs(root, "jira"):
+        die(f"{key} is already imported")
+    i = _jira(cfg, "GET", f"issue/{key}?fields=summary,description,issuetype,labels,status,project")
+    f, site = i["fields"], _jira_site(cfg)
+    url = f"{site}/browse/{i['key']}"
+    itype, labels = (f.get("issuetype") or {}).get("name", ""), f.get("labels") or []
+    ttype = JIRA_TYPES.get(itype.lower()) or next((LABEL_TYPES[l] for l in labels if l in LABEL_TYPES), None)
+    body = f"# {f['summary']}\n\nIssue: {url} · Type: {itype}" + (f" · Labels: {', '.join(labels)}" if labels else "") \
+        + "\n\n" + (f.get("description") or "")
+    tid, d = _create(root, f["summary"], body, {"type": "jira", "ref": i["key"], "url": url, "site": site,
+                                                "project": (f.get("project") or {}).get("key")}, ttype=ttype)
+    append_event(root, tid, {"ev": "stage", "stage": "intake"})
+    print(json.dumps({"id": tid, "dir": str(d), "issue": url}))
+
+
 def cmd_intake_import(a):
     root = project_root(a.project)
     cfg = load_config(root)
+    for ref in a.refs:
+        _import_one(root, cfg, ref)
+
+
+def _import_one(root, cfg, ref):
     if cfg["task_source"]["type"] == "github":
-        return _import_github(root, cfg, a.file)
-    f = (root / a.file).resolve()
+        return _import_github(root, cfg, ref)
+    if cfg["task_source"]["type"] == "jira":
+        return _import_jira(root, cfg, ref)
+    f = (root / ref).resolve()
     if not f.exists():
-        die(f"no such file {a.file}")
+        die(f"no such file {ref}")
     rel = str(f.relative_to(root))
     if rel in _imported_refs(root):
         die(f"{rel} is already imported")
@@ -1111,7 +1294,9 @@ def cmd_worktree(a):
     git("fetch", "origin", base, cwd=root, check=False)
     has_remote = git("rev-parse", "--verify", "--quiet", f"origin/{base}", cwd=root, check=False)
     start = f"origin/{base}" if has_remote else base
-    branch = f"{cfg['branch_prefix']}{a.id.lower()}-{slugify(st['title'])}"
+    key = st["source"].get("ref") if st["source"].get("type") == "jira" else None
+    # a Jira key in the branch name links the branch, its commits and its PR to the issue
+    branch = f"{cfg['branch_prefix']}{key or a.id.lower()}-{slugify(st['title'])}"
     wt_root = pathlib.Path(cfg["worktree_root"]).expanduser() if cfg["worktree_root"] else HOME / "worktrees"
     wt = wt_root / root.name / a.id
     wt.parent.mkdir(parents=True, exist_ok=True)
@@ -1271,7 +1456,9 @@ def _pr_summary(d):
 
 
 def _pr_view(root, url):
-    """The PR's state from GitHub, or {"error": ...}: never stops the caller (wait, the dashboard)."""
+    """The PR's state from GitHub or Bitbucket, or {"error": ...}: never stops the caller (wait, the dashboard)."""
+    if BITBUCKET_PR.search(url or ""):
+        return _bitbucket_pr_view(load_config(root), url)
     try:
         r = subprocess.run(["gh", "pr", "view", url, "--json", "state,mergeable,statusCheckRollup"], cwd=root,
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
@@ -1300,6 +1487,17 @@ def _pr_check(root, tid):
 def cmd_pr_check(a):
     """Check the open PRs of the given tasks (default: every task waiting for a merge) with gh."""
     root = project_root(a.project)
+    if a.state:
+        # by hand, when no API can see the PR (a Bitbucket repo without a token)
+        if len(a.ids) != 1:
+            die("--state needs exactly one task id")
+        st = derive(root, a.ids[0])
+        if st["status"] != "awaiting-merge":
+            die(f"{a.ids[0]} is not waiting for a merge ({st['status']})")
+        append_event(root, a.ids[0], {"ev": "pr", "state": a.state.upper(), "checks": None, "mergeable": None,
+                                       "failed": [], "by": "hand"})
+        print(f"{a.ids[0]}: PR recorded as {a.state}")
+        return
     ids = a.ids or [s["id"] for s in all_states(root) if s["status"] == "awaiting-merge"]
     out = []
     for tid in ids:
@@ -1308,6 +1506,83 @@ def cmd_pr_check(a):
         if r:
             out.append(r)
     print(json.dumps(out, indent=2))
+
+
+def _pr_md(d):
+    f = d / "pr.md"
+    if not f.exists():
+        die(f"no pr.md in {d}")
+    text = f.read_text(encoding="utf-8")
+    m = re.match(r"^---\n(.*?)\n---\n?", text, re.S)
+    front = dict(re.findall(r"^(\w+):\s*(.+?)\s*$", m.group(1), re.M)) if m else {}
+    return front, text[m.end():].strip() if m else text.strip()
+
+
+def cmd_pr_preflight(a):
+    """Can this project's PRs be opened from here? {host, repo, mode: gh | api | manual, problems}."""
+    root = project_root(a.project)
+    cfg = load_config(root)
+    h = _code_host(root, cfg)
+    out = {"host": h["type"], "repo": h.get("repo"), "mode": None, "problems": []}
+    if h["type"] == "github":
+        out["mode"] = "gh"
+        if not shutil.which("gh"):
+            out["problems"].append("the GitHub CLI (gh) is not installed")
+        elif subprocess.run(["gh", "auth", "status"], capture_output=True).returncode:
+            out["problems"].append("gh is not logged in: run gh auth login")
+    elif h["type"] == "bitbucket":
+        auth = _bitbucket_auth()
+        out["mode"] = "api" if auth else "manual"
+        if auth:
+            api = (h.get("api") or BITBUCKET_API).rstrip("/")
+            try:
+                _http("GET", f"{api}/repositories/{h['repo']}", auth)
+            except HttpError as e:
+                out["problems"].append(f"the Bitbucket token does not reach {h['repo']}: {e}")
+    else:
+        out["problems"].append("origin is on neither github.com nor bitbucket.org; set code_host in the config")
+    print(json.dumps(out, indent=2))
+    if out["problems"]:
+        sys.exit(1)
+
+
+def cmd_pr_create(a):
+    """Open the PR described by pr.md (title and base in its front matter, the body below), once the branch is
+    pushed, and record its link. Bitbucket without a token: print the link that opens a filled-in PR form."""
+    root = project_root(a.project)
+    cfg = load_config(root)
+    st = derive(root, a.id)
+    front, body = _pr_md(task_dir(root, a.id))
+    title, base, head = front.get("title"), front.get("base") or cfg["base_branch"], st["branch"]
+    if not title or not head:
+        die("pr.md needs a title, and the task a branch")
+    h = _code_host(root, cfg)
+    if h["type"] == "github":
+        bodyf = task_dir(root, a.id) / "pr-body.md"
+        bodyf.write_text(body + "\n", encoding="utf-8")
+        url = gh("pr", "create", "--repo", h["repo"], "--base", base, "--head", head, "--title", title,
+                 "--body-file", str(bodyf), cwd=root).splitlines()[-1]
+    elif h["type"] == "bitbucket":
+        auth = _bitbucket_auth()
+        if not auth:
+            link = (f"https://bitbucket.org/{h['repo']}/pull-requests/new?"
+                    + urllib.parse.urlencode({"source": head, "dest": base}))
+            print(json.dumps({"manual": True, "create_url": link, "title": title,
+                              "next": f"Create the PR there with pr.md's title and body, then: "
+                                      f"adlc.py set {a.id} pr_url <its link>"}, indent=2))
+            return
+        api = (h.get("api") or BITBUCKET_API).rstrip("/")
+        try:
+            r = _http("POST", f"{api}/repositories/{h['repo']}/pullrequests", auth,
+                      {"title": title, "description": body, "close_source_branch": True,
+                       "source": {"branch": {"name": head}}, "destination": {"branch": {"name": base}}})
+        except HttpError as e:
+            die(f"Bitbucket: {e}")
+        url = r["links"]["html"]["href"]
+    else:
+        die("origin is on neither github.com nor bitbucket.org; set code_host in the config")
+    append_event(root, a.id, {"ev": "set", "key": "pr_url", "value": url})
+    print(json.dumps({"url": url}))
 
 
 def _merge_base_into_branch(root, tid, wt, ref, sha):
@@ -1457,6 +1732,8 @@ def cmd_source_split(a):
     root = project_root(a.project)
     st = derive(root, a.id)
     src = st["source"]
+    if src.get("type") == "jira":
+        return _split_jira(root, load_config(root), st)
     if src.get("type") != "github":
         print(f"{a.id}: source is {src.get('type')}; subtasks stay local")
         return
@@ -1479,6 +1756,41 @@ def cmd_source_split(a):
     print(json.dumps(out, indent=2))
 
 
+def _split_jira(root, cfg, st):
+    """One Jira issue per subtask, under the parent issue: sub-tasks under a story or task, the project's
+    standard type (task_source.child_type, default Task) under an epic. A sub-task can't have children."""
+    parent = st["source"]["ref"]
+    p = _jira(cfg, "GET", f"issue/{parent}?fields=issuetype,project")["fields"]
+    level, project = p["issuetype"].get("hierarchyLevel", -1 if p["issuetype"].get("subtask") else 0), p["project"]["key"]
+    if level < 0:
+        print(f"{parent} is a sub-task, and Jira can't nest them: the subtasks stay local")
+        return
+    meta = _jira(cfg, "GET", f"issue/createmeta/{project}/issuetypes?maxResults=100")
+    types = meta.get("issueTypes") or meta.get("values") or []
+    if level >= 1:
+        want = (cfg["task_source"].get("child_type") or "Task").lower()
+        itype = next((t for t in types if t.get("name", "").lower() == want and not t.get("subtask")), None)
+    else:
+        itype = next((t for t in types if t.get("subtask") or t.get("hierarchyLevel") == -1), None)
+    if not itype:
+        die(f"{project} has no {'child' if level >= 1 else 'sub-task'} issue type Janus can use"
+            + (" (set task_source.child_type)" if level >= 1 else ""))
+    site, out = _jira_site(cfg), []
+    for cid in st["children"]:
+        c = derive(root, cid)
+        if c["source"].get("type") == "jira":
+            continue  # already published
+        body = (task_dir(root, cid) / "task.md").read_text(encoding="utf-8").split("---\n", 2)[-1].strip()
+        r = _jira(cfg, "POST", "issue", {"fields": {
+            "project": {"key": project}, "parent": {"key": parent}, "issuetype": {"id": itype["id"]},
+            "summary": c["title"], "description": _md_to_jira(f"{body}\n\nCreated by Janus ({cid}) from {parent}.")}})
+        url = f"{site}/browse/{r['key']}"
+        append_event(root, cid, {"ev": "set", "key": "source",
+                                 "value": {"type": "jira", "ref": r["key"], "url": url, "site": site, "project": project}})
+        out.append({"id": cid, "issue": url, "type": itype.get("name")})
+    print(json.dumps(out, indent=2))
+
+
 def cmd_source_close(a):
     """Write completion back to the task source.
     local: move the inbox file to <inbox>/done/.  github: comment the close-out summary on the issue
@@ -1491,6 +1803,13 @@ def cmd_source_close(a):
         url = gh("issue", "comment", st["source"]["ref"], "-R", st["source"]["repo"],
                  "--body-file", a.body_file, cwd=root)
         print(f"commented on #{st['source']['ref']}: {url}")
+        return
+    if st["source"].get("type") == "jira":
+        if not a.body_file:
+            die("jira source needs --body-file with the comment to post")
+        text = pathlib.Path(a.body_file).read_text(encoding="utf-8")
+        r = _jira(load_config(root), "POST", f"issue/{st['source']['ref']}/comment", {"body": _md_to_jira(text)})
+        print(f"commented on {st['source']['ref']}: {st['source'].get('url', '')}?focusedCommentId={r.get('id', '')}")
         return
     if st["source"].get("type") != "local":
         print(f"{a.id}: source is {st['source'].get('type')}; nothing to write back")
@@ -1622,7 +1941,8 @@ def main():
     s.add_argument("--base-branch")
     s.add_argument("--test-command")
     s.add_argument("--source-path", help="local inbox folder")
-    s.add_argument("--source", choices=["local", "github"], help="task source type")
+    s.add_argument("--source", choices=["local", "github", "jira"], help="task source type")
+    s.add_argument("--site", help="Jira site for the jira source, e.g. https://acme.atlassian.net")
     s.add_argument("--repo", help="owner/name for the github source (default: origin)")
     s.set_defaults(fn=cmd_init)
 
@@ -1634,8 +1954,8 @@ def main():
     sub.add_parser("intake-list", help="list source tasks not yet imported (inbox files or open issues)") \
         .set_defaults(fn=cmd_intake_list)
 
-    s = sub.add_parser("intake-import", help="import an inbox file, or an issue number for github")
-    s.add_argument("file", metavar="ref")
+    s = sub.add_parser("intake-import", help="import inbox files, GitHub issue numbers or Jira issue keys")
+    s.add_argument("refs", nargs="+", metavar="ref")
     s.set_defaults(fn=cmd_intake_import)
 
     s = sub.add_parser("create", help="create a task (subtasks, or tasks from other sources)")
@@ -1716,9 +2036,17 @@ def main():
     s.add_argument("id")
     s.set_defaults(fn=cmd_worktree)
 
-    s = sub.add_parser("pr-check", help="check open PRs with gh and record what changed (merged, checks, conflicts)")
+    s = sub.add_parser("pr-check", help="check open PRs on GitHub or Bitbucket and record what changed (merged, checks, conflicts)")
     s.add_argument("ids", nargs="*", help="only these tasks (default: every task waiting for a merge)")
+    s.add_argument("--state", choices=["merged", "closed"], help="record by hand what happened to one task's PR")
     s.set_defaults(fn=cmd_pr_check)
+
+    s = sub.add_parser("pr-preflight", help="can PRs be opened from here: host, repo, mode (gh | api | manual)")
+    s.set_defaults(fn=cmd_pr_preflight)
+
+    s = sub.add_parser("pr-create", help="open the PR from pr.md on GitHub or Bitbucket and record its link")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_pr_create)
 
     s = sub.add_parser("merge-check", help="the task's change on the latest base branch, in a throwaway worktree")
     s.add_argument("id")
