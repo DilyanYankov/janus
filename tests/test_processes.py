@@ -157,10 +157,36 @@ class LatestBase(JanusTest):
         self.assertTrue(os.path.exists(os.path.join(self.wt, "added.txt")))
         self.assertEqual(git(self.wt, "diff", "--name-only", "--diff-filter=U"), "", "no half-done merge state")
 
-    def test_update_branch_refuses_a_branch_with_commits(self):
+    def commit_task(self):
         git(self.wt, "add", "-A")
         git(self.wt, "commit", "-m", "task work")
-        self.assertIn("has commits of its own", self.refused("update-branch", self.tid))
+
+    def test_after_the_pr_update_branch_merges_the_base_in(self):
+        self.commit_task()
+        self.base_moves("other.txt", "from another PR\n")
+        new_base = git(self.project, "rev-parse", "HEAD")
+        out = self.ok("update-branch", self.tid).json()
+        self.assertEqual((out["merged"], out["behind"], out["conflicts"]), (True, 1, []))
+        self.assertEqual(git(self.wt, "rev-list", "--count", f"{new_base}..HEAD"), "2", "task commit + merge commit")
+        self.assertEqual(self.state(self.tid)["base_sha"], new_base)
+        diff = self.ok("diff", self.tid, "--stat").out
+        self.assertIn("app.txt", diff)
+        self.assertNotIn("other.txt", diff)
+        self.assertEqual(self.ok("update-branch", self.tid).json()["behind"], 0, "nothing left to merge")
+
+    def test_after_the_pr_a_conflicting_merge_stays_open_for_the_implementer(self):
+        self.commit_task()
+        self.base_moves("app.txt", "one\nzwei\nthree\n")
+        out = self.ok("update-branch", self.tid).json()
+        self.assertEqual(out["conflicts"], ["app.txt"])
+        self.assertIn("commit --no-edit", out["finish"])
+        with open(os.path.join(self.wt, "app.txt"), encoding="utf-8") as f:
+            self.assertIn("<<<<<<<", f.read())
+
+    def test_uncommitted_changes_on_a_branch_with_commits_are_refused(self):
+        self.commit_task()
+        self.edit(self.wt, "app.txt", "half done\n")
+        self.assertIn("commit them first", self.refused("update-branch", self.tid))
 
 
 class Cli(JanusTest):

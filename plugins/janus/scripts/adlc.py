@@ -184,7 +184,7 @@ def derive(root, tid):
         "children": [],
         "source": {},
         "stage": None,
-        "status": "new",          # working | awaiting-human | paused | on-hold | done | split | aborted | blocked
+        "status": "new",          # working | awaiting-human | awaiting-merge | paused | on-hold | done | split | aborted | blocked
         "mode": None,             # work | wait | hold | None (paused or final: the clock is stopped)
         "since": None,            # start of the current interval (for live timers)
         "gate": None,             # open gate: {stage, kind, question, artifact, opened}
@@ -207,6 +207,7 @@ def derive(root, tid):
         "worktree": None,
         "base_sha": None,
         "pr_url": None,
+        "pr": None,               # the open PR as last checked: {state, checks, mergeable, failed, problem}
         "tokens": None,           # {new, cache_read, input, cache_write, output, usd, unpriced, runs, by_stage}
     }
     last_t = None
@@ -308,6 +309,22 @@ def derive(root, tid):
                 st["metrics"][k[len("metrics."):]] = v
             else:
                 st[k] = v
+            if k == "pr_url" and v and st["stage"] == "pr" and st["status"] == "working":
+                # the PR is open: what happens next is the human's merge, so the clock counts waiting
+                st["status"], st["mode"] = "awaiting-merge", "wait"
+                st["pr"] = {"state": "OPEN", "checks": None, "mergeable": None, "failed": [], "problem": None}
+        elif kind == "pr":
+            # a check of the open PR found something new (`pr-check`)
+            pr = {**(st["pr"] or {}), **{k: ev.get(k) for k in ("state", "checks", "mergeable", "failed")}}
+            before, pr["problem"] = (st["pr"] or {}).get("problem"), _pr_problem(pr)
+            st["pr"] = pr
+            if st["status"] == "awaiting-merge":
+                if pr["state"] == "MERGED":
+                    st["pending_decision"] = {"t": ev["t"], "stage": st["stage"], "decision": "merged",
+                                              "note": "", "answers": []}
+                elif pr["problem"] and pr["problem"] != before:
+                    st["pending_decision"] = {"t": ev["t"], "stage": st["stage"], "decision": "pr-problem",
+                                              "note": pr["problem"], "answers": []}
         elif kind == "child":
             st["children"].append(ev["id"])
         elif kind == "status":
@@ -342,6 +359,17 @@ def derive(root, tid):
         tok["new"] = _new(tok)
         st["tokens"] = tok
     return st
+
+
+def _pr_problem(pr):
+    """What stops the PR from merging, in a few words, or None."""
+    if pr.get("state") == "CLOSED":
+        return "the PR was closed without merging"
+    if pr.get("checks") == "fail":
+        return "checks failed: " + ", ".join(pr.get("failed") or ["?"])
+    if pr.get("mergeable") == "CONFLICTING":
+        return "it conflicts with the base branch"
+    return None
 
 
 def _hold_text(h):
@@ -931,6 +959,9 @@ def cmd_decide(a):
         print(f"{a.id} decision: {decision}")
 
 
+PR_CHECK_S = 60  # how often a waiting session checks its tasks' open PRs
+
+
 def cmd_wait(a):
     """Return dashboard decisions the session has not picked up yet, waiting for one if there is none.
     Each returned decision is marked picked up, so the next call does not return it again."""
@@ -938,7 +969,12 @@ def cmd_wait(a):
     for tid in a.ids:
         task_dir(root, tid)
     deadline = None if a.timeout is None else time.monotonic() + a.timeout
+    next_pr_check = time.monotonic()
     while True:
+        if a.timeout != 0 and time.monotonic() >= next_pr_check:  # a merged or failing PR wakes the session too
+            for tid in a.ids:
+                _pr_check(root, tid)
+            next_pr_check = time.monotonic() + PR_CHECK_S
         found = []
         for tid in a.ids:
             pd = derive(root, tid).get("pending_decision")
@@ -1162,14 +1198,16 @@ def cmd_merge_check(a):
 
 
 def cmd_update_branch(a):
-    """Move the task's worktree to the latest base branch and put its uncommitted change back on top.
+    """Bring the task's worktree up to the latest base branch.
+    Before the PR (no commits yet): move to the latest base and put the uncommitted change back on top.
+    After it (the branch has commits): merge the latest base into the branch.
     Conflicting files keep both sides between conflict markers; base_sha follows, so diffs stay the task's own."""
     root = project_root(a.project)
     st = _not_on_hold(root, a.id, "update its branch")
     wt = _require_worktree(st)
-    if git("rev-parse", "HEAD", cwd=wt) != st["base_sha"]:
-        die(f"{a.id}'s branch has commits of its own; update it by hand (git -C {wt} merge <base>)")
     ref, sha = _latest_base(root, load_config(root))
+    if git("rev-parse", "HEAD", cwd=wt) != st["base_sha"]:
+        return _merge_base_into_branch(root, a.id, wt, ref, sha)
     if sha == st["base_sha"]:
         print(json.dumps({"base": ref, "base_sha": sha, "behind": 0, "conflicts": []}))
         return
@@ -1195,6 +1233,82 @@ def cmd_update_branch(a):
     append_event(root, a.id, {"ev": "set", "key": "base_sha", "value": sha})
     print(json.dumps({"base": ref, "base_sha": sha, "behind": behind, "conflicts": conflicts,
                       "backup": backup}, indent=2))
+
+
+CHECK_FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+CHECK_PENDING = {"", "PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}
+
+
+def _pr_summary(d):
+    """gh pr view JSON -> {state, mergeable, checks: pass | fail | pending | none, failed: [check names]}."""
+    rollup = d.get("statusCheckRollup") or []
+    failed, pending = set(), False
+    for c in rollup:
+        result = (c.get("conclusion") or c.get("state") or "").upper()  # check runs | commit statuses
+        if result in CHECK_FAILED:
+            failed.add(c.get("name") or c.get("context") or "check")
+        elif (c.get("status") or "COMPLETED").upper() != "COMPLETED" or result in CHECK_PENDING:
+            pending = True
+    checks = "fail" if failed else "pending" if pending else "pass" if rollup else "none"
+    return {"state": d.get("state"), "mergeable": d.get("mergeable"), "checks": checks, "failed": sorted(failed)}
+
+
+def _pr_view(root, url):
+    """The PR's state from GitHub, or {"error": ...}: never stops the caller (wait, the dashboard)."""
+    try:
+        r = subprocess.run(["gh", "pr", "view", url, "--json", "state,mergeable,statusCheckRollup"], cwd=root,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return {"error": str(e)}
+    if r.returncode:
+        return {"error": (r.stderr or r.stdout).strip()}
+    try:
+        return _pr_summary(json.loads(r.stdout))
+    except ValueError:
+        return {"error": "gh gave no JSON"}
+
+
+def _pr_check(root, tid):
+    """Check a task's open PR; record it when anything changed. None if the task waits on no PR."""
+    st = derive(root, tid)
+    if st["status"] != "awaiting-merge" or not st["pr_url"]:
+        return None
+    now_pr = _pr_view(root, st["pr_url"])
+    if "error" not in now_pr and any(now_pr[k] != (st["pr"] or {}).get(k) for k in now_pr):
+        append_event(root, tid, {"ev": "pr", **now_pr})
+    return {"id": tid, "url": st["pr_url"], **now_pr, "problem": derive(root, tid)["pr"]["problem"]
+            if "error" not in now_pr else None}
+
+
+def cmd_pr_check(a):
+    """Check the open PRs of the given tasks (default: every task waiting for a merge) with gh."""
+    root = project_root(a.project)
+    ids = a.ids or [s["id"] for s in all_states(root) if s["status"] == "awaiting-merge"]
+    out = []
+    for tid in ids:
+        task_dir(root, tid)
+        r = _pr_check(root, tid)
+        if r:
+            out.append(r)
+    print(json.dumps(out, indent=2))
+
+
+def _merge_base_into_branch(root, tid, wt, ref, sha):
+    if git("status", "--porcelain", "--untracked-files=no", cwd=wt):
+        die(f"{tid}'s branch has commits and uncommitted changes; commit them first")
+    if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], cwd=wt).returncode == 0:
+        print(json.dumps({"base": ref, "base_sha": sha, "behind": 0, "conflicts": [], "merged": False}))
+        return
+    behind = int(git("rev-list", "--count", f"HEAD..{sha}", cwd=wt))
+    r = subprocess.run(["git", "merge", "--no-edit", "-m", f"Merge {ref} into {tid}", sha], cwd=wt,
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    conflicts = _conflicts(wt)
+    if r.returncode and not conflicts:
+        die(f"{tid}: merging {ref} failed: {(r.stderr or r.stdout).strip()}")
+    append_event(root, tid, {"ev": "set", "key": "base_sha", "value": sha})
+    # with conflicts the merge stays open: resolve the files, then `git -C <worktree> commit --no-edit`
+    print(json.dumps({"base": ref, "base_sha": sha, "behind": behind, "conflicts": conflicts, "merged": True,
+                      "finish": f"git -C {wt} commit --no-edit" if conflicts else None}, indent=2))
 
 
 def cmd_diff(a):
@@ -1386,6 +1500,16 @@ def _fmt_secs(s):
     return f"{s // 3600}h{(s % 3600) // 60:02d}m"
 
 
+def cmd_rebuild(a):
+    """Derive state.json again from events.jsonl: after an update changes how state is derived."""
+    root = project_root(a.project)
+    ids = a.ids or sorted(d.name for d in (adlc_dir(root) / "tasks").iterdir() if (d / "events.jsonl").exists())
+    for tid in ids:
+        task_dir(root, tid)
+        rebuild(root, tid)
+    print(f"rebuilt {len(ids)} task{'s' if len(ids) != 1 else ''}")
+
+
 def cmd_show(a):
     root = project_root(a.project)
     task_dir(root, a.id)
@@ -1552,6 +1676,10 @@ def main():
     s.add_argument("id")
     s.set_defaults(fn=cmd_worktree)
 
+    s = sub.add_parser("pr-check", help="check open PRs with gh and record what changed (merged, checks, conflicts)")
+    s.add_argument("ids", nargs="*", help="only these tasks (default: every task waiting for a merge)")
+    s.set_defaults(fn=cmd_pr_check)
+
     s = sub.add_parser("merge-check", help="the task's change on the latest base branch, in a throwaway worktree")
     s.add_argument("id")
     s.add_argument("--cleanup", action="store_true", help="remove the throwaway worktree")
@@ -1606,6 +1734,10 @@ def main():
     s.add_argument("ids", nargs="*", help="only these tasks (default: every task in the project)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_gates)
+
+    s = sub.add_parser("rebuild", help="derive state.json again from each task's events (after an update)")
+    s.add_argument("ids", nargs="*", help="only these tasks (default: all)")
+    s.set_defaults(fn=cmd_rebuild)
 
     s = sub.add_parser("show", help="print a task's derived state")
     s.add_argument("id")

@@ -15,6 +15,6 @@ git -C <worktree> commit -F <task dir>/commit-msg.txt
 git -C <worktree> push -u origin <branch>
 gh pr create --repo <owner/repo> --base <base> --head <branch> --title "<title>" --body-file <body file>
 ```
-The title is `pr.md`'s frontmatter `title`; the body file is `pr.md` without its frontmatter. Record the URL with `ADLC set <id> pr_url <url>`, then show it to the human.
+The title is `pr.md`'s frontmatter `title`; the body file is `pr.md` without its frontmatter. Record the URL with `ADLC set <id> pr_url <url>`, then show it to the human. The task now waits for the merge: follow **After the PR** in SKILL.md; close-out comes when the PR merges.
 
 If push or PR creation fails, show the error and open an escalation gate. A partly shipped PR is fixed with the human, not retried blindly.

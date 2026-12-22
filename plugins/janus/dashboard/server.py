@@ -7,8 +7,11 @@ Serves index.html plus these endpoints, on 127.0.0.1 only:
   GET  /api/artifact?project=<path>&id=<T-001>&name=<plan.md>   one task artifact (text)
   GET  /api/lessons?project=<path>         the project's lessons from finished tasks (.adlc/lessons.md)
   POST /api/decide                         answer an open gate, through `adlc.py decide`
+  POST /api/hold, /api/release             put a task on hold, or resume it
 
-The only write is /api/decide, and it goes through adlc.py, the single writer of task state. It needs
+Every PR_CHECK_S seconds it also has adlc.py check the open PRs of tasks waiting for a merge (gh), so a
+merged PR, failing checks or a conflict show up without a session running.
+Every write goes through adlc.py, the single writer of task state. A write from the page needs
 the token this server put into the page it served, so another website open in the browser cannot
 answer gates: it can send a request to localhost but cannot read the page to learn the token. Host and
 Origin are checked too, against a site that points its own domain at 127.0.0.1.
@@ -21,7 +24,9 @@ import re
 import secrets
 import socketserver
 import subprocess
+import shutil
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -34,6 +39,7 @@ ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "walkthrough
 TASK_ID = re.compile(r"^T-\d+$")
 LESSON = re.compile(r"^- \*\*L\d+\.", re.M)  # one lesson in .adlc/lessons.md
 ADLC = HERE.parent / "scripts" / "adlc.py"
+PR_CHECK_S = 120
 TOKEN = secrets.token_urlsafe(24)  # new on every start; only pages this server served know it
 DASHBOARD_DECISIONS = {"approve", "revise", "abort", "explain"}
 # pipeline order and the label each artifact gets in the viewer
@@ -359,6 +365,25 @@ class Server(ThreadingHTTPServer):
         self.server_name, self.server_port = "localhost", self.server_address[1]
 
 
+def follow_prs():
+    """Have adlc.py check the PRs of tasks waiting for a merge, in every registered project, now and then."""
+    while True:
+        for p in registry():
+            tdir = pathlib.Path(p["path"]) / ".adlc" / "tasks"
+            try:
+                waiting = any(json.loads((d / "state.json").read_text(encoding="utf-8")).get("status") == "awaiting-merge"
+                              for d in tdir.iterdir() if (d / "state.json").exists())
+            except (OSError, ValueError):
+                continue
+            if waiting:
+                try:
+                    subprocess.run([sys.executable, str(ADLC), "--project", p["path"], "pr-check"],
+                                   capture_output=True, timeout=300, encoding="utf-8", errors="replace")
+                except subprocess.TimeoutExpired:
+                    pass
+        time.sleep(PR_CHECK_S)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=4777)
@@ -368,6 +393,8 @@ def main():
     except OSError as e:
         print(f"port {a.port} unavailable ({e}); is the dashboard already running?", file=sys.stderr)
         sys.exit(2)
+    if shutil.which("gh"):
+        threading.Thread(target=follow_prs, daemon=True).start()
     print(f"Janus dashboard on http://localhost:{a.port}", flush=True)
     srv.serve_forever()
 
