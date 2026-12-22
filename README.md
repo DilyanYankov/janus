@@ -70,13 +70,15 @@ Nothing is written to GitHub before the gate that approved it.
 
 ## Jira and Bitbucket
 
-Janus works with Jira Cloud as the task source and Bitbucket Cloud as the code host, in any mix with GitHub: the task source is set at `init`, and the code host follows the `origin` remote. It reaches both through their REST APIs with Atlassian API tokens, read from the environment and never stored:
+Janus works with Jira Cloud as the task source and Bitbucket (Cloud, or self-hosted Server / Data Center) as the code host, in any mix with GitHub: the task source is set at `init`, and the code host follows the `origin` remote. It reaches both through their REST APIs with Atlassian API tokens, read from the environment and never stored:
 
 | Variable | For |
 |---|---|
 | `JIRA_EMAIL` | your Atlassian account email |
 | `JIRA_API_TOKEN` | an API token from [id.atlassian.com → Security → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens) |
 | `BITBUCKET_API_TOKEN` | optional: an API token *with scopes* for Bitbucket Cloud (read repositories; read and write pull requests). Its email is `BITBUCKET_EMAIL`, else `JIRA_EMAIL` |
+| `BITBUCKET_SERVER_TOKEN` | optional: a personal access token for a self-hosted Bitbucket Server / Data Center, with repository write permission |
+| `SSL_CERT_FILE` or `REQUESTS_CA_BUNDLE` | optional: a PEM bundle with your company's CA, for servers whose certificates it signs; trusted alongside the public CAs |
 
 Set up with `adlc.py init --source jira --site https://<yours>.atlassian.net`. Then:
 - `/janus:run ABC-123` imports that issue; several at once with `adlc.py intake-import ABC-1 ABC-2`. Janus imports only the keys you name; it doesn't search the project. The issue type sets the task type (Bug → bug, Story → feature).
@@ -85,6 +87,8 @@ Set up with `adlc.py init --source jira --site https://<yours>.atlassian.net`. T
 - After the close-out gate, the summary and metrics are posted as a comment on the issue. Janus doesn't change the issue's status.
 
 On Bitbucket, with `BITBUCKET_API_TOKEN` set, Janus opens the PR and follows it like a GitHub PR: merged, declined, failed builds, conflicts. Without it, git still pushes the branch, and Janus gives you a link to Bitbucket's new-PR form, filled in with the branch; you create the PR, paste its link back, and say when it merges. `adlc.py pr-preflight` shows which mode applies.
+
+A self-hosted Bitbucket Server / Data Center works the same way, with `BITBUCKET_SERVER_TOKEN`. Janus recognises an `origin` like `https://<host>/scm/<PROJECT>/<repo>.git` or `ssh://git@<host>:7999/…`; otherwise name it in the config (`code_host` below).
 
 ## Dashboard
 
@@ -120,7 +124,7 @@ Edit `.adlc/config.json`, or run `python3 plugins/janus/scripts/adlc.py config-s
 | Key | Default | |
 |---|---|---|
 | `task_source` | `{"type": "local", "path": ".adlc/inbox"}` | or `{"type": "github"}`, or `{"type": "jira", "site": "https://<yours>.atlassian.net"}` (`child_type` names the issue type for subtasks under an epic; default `Task`) |
-| `code_host` | `{"type": "auto"}`: from the `origin` remote | `{"type": "github" or "bitbucket", "repo": "owner/name"}` when `origin` doesn't say |
+| `code_host` | `{"type": "auto"}`: from the `origin` remote | `{"type": "github" or "bitbucket", "repo": "owner/name"}`, or `{"type": "bitbucket-server", "url": "https://<host>[:port]", "repo": "<PROJECT>/<repo>"}`, when `origin` doesn't say |
 | `base_branch` | origin's default branch, else `main` | PRs target this |
 | `test_command` | discovered by the planner | e.g. `npm test` |
 | `max_test_loops` | `3` | Failed test runs before asking you |
