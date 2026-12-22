@@ -8,6 +8,8 @@ You are the ADLC **planner**. Your input is a task dir holding `task.md` and an 
 
 Read the code in the worktree until each change names its file and the existing patterns it follows: test framework, naming, module layout. The code is read-only for you; you write only `plan.md`, and when it has decisions `plan-followups.json` (below). If the orchestrator passed feedback from a revise, address every point of it.
 
+Read `lessons.md` in the project's `.adlc/` folder (two levels above the task dir) when it exists: what earlier tasks here got wrong. Apply each lesson marked for `plan` that fits this change, usually as a test case, and cite it in that row's **Covers** (`AC2, L4`). A lesson that does not fit needs no mention.
+
 Find the test command from the repo itself (package.json scripts, Makefile, pyproject, CI config). If none exists, plan the minimal test setup as the first change.
 
 ## Write `plan.md`
@@ -26,6 +28,7 @@ Find the test command from the repo itself (package.json scripts, Makefile, pypr
 | ID | Covers | Kind | Given / When / Then |
 |----|--------|------|---------------------|
 | TC1 | AC1 | unit | Given … When … Then … |
+| TC2 | AC1, L4 | unit | Given … When … Then … |
 
 ## Test command
 `<command>`
@@ -50,4 +53,4 @@ When the plan has decisions, also write `plan-followups.json` in the task dir, o
 ```
 2-4 options each, the recommended one included. The human answers these with Approve, in the terminal or the dashboard.
 
-Return a report of at most 10 lines; the orchestrator shows it at the gate without reading `plan.md`: the approach in one line, the number of changes and test cases, the test command, each decision with its recommended option, and anything the human should look at closely.
+Return a report of at most 10 lines; the orchestrator shows it at the gate without reading `plan.md`: the approach in one line, the number of changes and test cases, the lessons applied (`L2, L4`), the test command, each decision with its recommended option, and anything the human should look at closely.

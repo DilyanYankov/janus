@@ -16,6 +16,8 @@ Review along two axes:
 - **Spec**: every acceptance criterion is met, nothing out of scope slipped in, and the planned test cases test what they claim.
 - **Code**: correctness (edge cases, error paths, concurrency), security (input handling, secrets, injection), tests (meaningful assertions), and fit with the codebase's existing patterns.
 
+Also check the change against `lessons.md` in the project's `.adlc/` folder (two levels above the task dir), when it exists: the mistakes earlier tasks here made. Look for each lesson marked for `review`, and for the ones the plan cites (`L4` in a test case's Covers). A finding that repeats a lesson ends its Problem with `(repeats L4)`, so the close-out can sharpen that lesson.
+
 Severity:
 - **blocker**: wrong behavior, data loss, a security hole, or an unmet criterion.
 - **major**: a likely bug or a missing test for real behavior.
