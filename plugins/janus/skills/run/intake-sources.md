@@ -27,7 +27,7 @@ Set up with `ADLC init --source jira --site https://<yours>.atlassian.net`. Janu
 
 # Code hosts
 
-Where the PR goes follows the `origin` remote: github.com or bitbucket.org (`code_host` in the config overrides it). `ADLC pr-preflight <id>` says which, and how PRs are opened from here.
+Where the PR goes follows the `origin` remote: github.com, bitbucket.org, or a Bitbucket Server (`code_host` in the config overrides it). `ADLC pr-preflight <id>` says which, and how PRs are opened from here.
 
 ## github
 Through the `gh` CLI, logged in with `gh auth login`.
@@ -35,3 +35,8 @@ Through the `gh` CLI, logged in with `gh auth login`.
 ## bitbucket (Bitbucket Cloud)
 - With `BITBUCKET_API_TOKEN` in the environment (an Atlassian API token with Bitbucket scopes: read and write pull requests, read repositories; its email is `BITBUCKET_EMAIL`, else `JIRA_EMAIL`), `ADLC pr-create` opens the PR and Janus follows it like a GitHub PR: merged, declined, failed builds, conflicts.
 - Without a token, the branch is still pushed with git, and `ADLC pr-create` prints the link to Bitbucket's new-PR form. The human creates the PR and pastes its link back (`ADLC set <id> pr_url <link>`). Nothing can see the PR from here, so the human says when it merges: `ADLC pr-check <id> --state merged` (or `closed`).
+
+## bitbucket-server (Bitbucket Server / Data Center, self-hosted)
+- Read from an `origin` like `https://<host>[:port]/scm/<PROJECT>/<repo>.git`, or `ssh://git@<host>:7999/<project>/<repo>.git` (then the web address is guessed as `https://<host>`: `pr-preflight` says so). Otherwise name it in `.adlc/config.json`: `"code_host": {"type": "bitbucket-server", "url": "https://<host>[:port]", "repo": "<PROJECT>/<repo>"}`.
+- With `BITBUCKET_SERVER_TOKEN` (a personal access token with repository write permission) in the environment, `ADLC pr-create` opens the PR and Janus follows it: merged, declined, failed builds, conflicts. Without it, it works by hand as on Bitbucket Cloud.
+- A company CA: point `SSL_CERT_FILE` or `REQUESTS_CA_BUNDLE` at its PEM bundle; it is trusted alongside the public CAs.

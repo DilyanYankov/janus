@@ -2,7 +2,11 @@
 import base64
 import json
 import os
+import shutil
+import ssl
+import subprocess
 import threading
+import unittest
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
@@ -30,6 +34,7 @@ class FakeAtlassian:
         }
         self.next_key = 100
         self.pr = {"state": "OPEN", "statuses": [], "diffstat": [{"status": "modified"}]}
+        self.server_pr = {"state": "OPEN", "builds": [], "conflicted": False}
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -65,6 +70,17 @@ class FakeAtlassian:
 
     def route(self, method, path, body):
         j, pr = "/rest/api/2/", "/2.0/repositories/ws/repo/pullrequests"
+        srv = "/bb/rest/api/1.0/projects/PROJ/repos/repo"
+        if path == srv and method == "GET":
+            return 200, {"slug": "repo"}
+        if path == srv + "/pull-requests" and method == "POST":
+            return 201, {"id": 3, "links": {"self": [{"href": f"{self.url}/bb/projects/PROJ/repos/repo/pull-requests/3"}]}}
+        if path == srv + "/pull-requests/3":
+            return 200, {"id": 3, "state": self.server_pr["state"], "fromRef": {"latestCommit": "abc123"}}
+        if path == srv + "/pull-requests/3/merge":
+            return 200, {"canMerge": not self.server_pr["conflicted"], "conflicted": self.server_pr["conflicted"]}
+        if path == "/bb/rest/build-status/1.0/commits/abc123":
+            return 200, {"values": self.server_pr["builds"]}
         if method == "GET" and path.startswith(j + "issue/createmeta/ABC/issuetypes"):
             return 200, {"issueTypes": [{"id": "10001", "name": "Task", "subtask": False, "hierarchyLevel": 0},
                                         {"id": "10003", "name": "Subtask", "subtask": True, "hierarchyLevel": -1}]}
@@ -267,3 +283,115 @@ class Bitbucket(AtlassianTest):
             r = self.run_adlc("pr-preflight")
         self.assertEqual(r.code, 1)
         self.assertIn("does not reach ws/other", r.out)
+
+
+class BitbucketServer(AtlassianTest):
+    use_git = True
+
+    def setUp(self):
+        super().setUp()
+        git(self.project, "remote", "add", "origin", self.fake.url.replace("http://", "http://me@") + "/bb/scm/PROJ/repo.git")
+        self.pr_url = f"{self.fake.url}/bb/projects/PROJ/repos/repo/pull-requests/3"
+
+    def host(self):
+        return self.adlc._code_host(self.project, self.adlc.load_config(self.project))
+
+    def at_pr(self):
+        tid = self.new_task("Show prices")
+        self.ok("stage", tid, "pr")
+        self.ok("set", tid, "branch", "adlc/ABC-1-show-prices")
+        self.write(tid, "pr.md", "---\ntitle: ABC-1: Show prices\nbase: main\n---\n## Summary\nDone.\n")
+        return tid
+
+    def test_the_server_is_read_from_origin(self):
+        h = self.host()
+        self.assertEqual((h["type"], h["url"], h["repo"]), ("bitbucket-server", self.fake.url + "/bb", "PROJ/repo"))
+        git(self.project, "remote", "set-url", "origin", "ssh://git@bitbucket.example.com:7999/proj/repo.git")
+        h = self.host()
+        self.assertEqual((h["type"], h["url"], h["repo"], h["url_guessed"]),
+                         ("bitbucket-server", "https://bitbucket.example.com", "proj/repo", True))
+        self.ok("config-set", "code_host.url", "https://bitbucket.example.com:8443")
+        self.assertEqual(self.host()["url"], "https://bitbucket.example.com:8443")  # the config wins
+
+    def test_the_config_names_a_server_origin_does_not_show(self):
+        git(self.project, "remote", "set-url", "origin", "ssh://git@git.example.com:22/x/y.git")
+        self.assertEqual(self.host()["type"], "unknown")
+        self.assertIn("set code_host", self.run_adlc("pr-preflight").out)
+        for k, v in (("type", "bitbucket-server"), ("url", self.fake.url + "/bb"), ("repo", "PROJ/repo")):
+            self.ok("config-set", f"code_host.{k}", v)
+        self.assertEqual(self.ok("pr-preflight").json()["mode"], "manual")
+
+    def test_without_a_token_the_human_opens_the_pr(self):
+        tid = self.at_pr()
+        out = self.ok("pr-create", tid).json()
+        self.assertEqual(out["create_url"], f"{self.fake.url}/bb/projects/PROJ/repos/repo/pull-requests?create&"
+                                            "sourceBranch=refs%2Fheads%2Fadlc%2FABC-1-show-prices&targetBranch=refs%2Fheads%2Fmain")
+        self.ok("set", tid, "pr_url", self.pr_url)
+        self.assertIn("no BITBUCKET_SERVER_TOKEN", self.ok("pr-check").json()[0]["error"])
+
+    def test_with_a_token_janus_opens_and_follows_the_pr(self):
+        tid = self.at_pr()
+        with mock.patch.dict(os.environ, {"BITBUCKET_SERVER_TOKEN": "pat"}):
+            self.assertEqual(self.ok("pr-preflight").json()["mode"], "api")
+            self.ok("pr-create", tid)
+            sent = self.fake.last("POST", "/pull-requests")
+            self.assertEqual(sent["auth"], "Bearer pat")
+            self.assertEqual((sent["body"]["fromRef"]["id"], sent["body"]["toRef"]["id"], sent["body"]["title"]),
+                             ("refs/heads/adlc/ABC-1-show-prices", "refs/heads/main", "ABC-1: Show prices"))
+            self.assertEqual(sent["body"]["toRef"]["repository"], {"slug": "repo", "project": {"key": "PROJ"}})
+            st = self.state(tid)
+            self.assertEqual((st["status"], st["pr_url"]), ("awaiting-merge", self.pr_url))
+
+            self.fake.server_pr["builds"] = [{"state": "FAILED", "name": "ci"}, {"state": "SUCCESSFUL", "name": "lint"}]
+            self.ok("pr-check")
+            self.assertEqual(self.state(tid)["pr"]["problem"], "checks failed: ci")
+            self.fake.server_pr.update(builds=[{"state": "INPROGRESS", "key": "ci"}], conflicted=True)
+            self.ok("pr-check")
+            pr = self.state(tid)["pr"]
+            self.assertEqual((pr["checks"], pr["problem"]), ("pending", "it conflicts with the base branch"))
+            self.fake.server_pr.update(state="DECLINED", conflicted=False)
+            self.ok("pr-check")
+            self.assertEqual(self.state(tid)["pr"]["problem"], "the PR was closed without merging")
+
+    def test_a_merged_pr_is_seen(self):
+        tid = self.at_pr()
+        self.ok("set", tid, "pr_url", self.pr_url)
+        self.fake.server_pr["state"] = "MERGED"
+        with mock.patch.dict(os.environ, {"BITBUCKET_SERVER_TOKEN": "pat"}):
+            self.ok("pr-check")
+        self.assertEqual(self.state(tid)["pr"]["state"], "MERGED")
+        self.assertFalse([r for r in self.fake.requests if r["path"].endswith("/merge")])  # only asked while open
+
+
+class InternalCA(JanusTest):
+    """A server whose certificate comes from a company CA is trusted once SSL_CERT_FILE or REQUESTS_CA_BUNDLE
+    names that CA, while the public CAs stay trusted."""
+
+    def test_a_bad_bundle_is_named(self):
+        with mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": str(self.project / "missing.pem")}):
+            with self.assertRaises(self.adlc.HttpError) as e:
+                self.adlc._http("GET", "https://127.0.0.1:1/x")
+        self.assertIn("REQUESTS_CA_BUNDLE", str(e.exception))
+
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl to make a certificate")
+    def test_an_https_server_signed_by_the_bundle_is_reached(self):
+        cert, key = self.project / "cert.pem", self.project / "key.pem"
+        r = subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                            "-keyout", str(key), "-out", str(cert), "-subj", "/CN=127.0.0.1",
+                            "-addext", "subjectAltName=IP:127.0.0.1"], capture_output=True)
+        if r.returncode:
+            self.skipTest("this openssl can't make a certificate with an IP address")
+        fake = FakeAtlassian()
+        self.addCleanup(fake.server.server_close)
+        self.addCleanup(fake.server.shutdown)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(str(cert), str(key))
+        fake.server.socket = ctx.wrap_socket(fake.server.socket, server_side=True)
+        url = fake.url.replace("http://", "https://") + "/bb/rest/api/1.0/projects/PROJ/repos/repo"
+        with mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": "", "SSL_CERT_FILE": ""}):
+            with self.assertRaises(self.adlc.HttpError) as e:
+                self.adlc._http("GET", url, bearer="pat")
+            self.assertIn("CERTIFICATE_VERIFY_FAILED", str(e.exception))
+        for var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+            with mock.patch.dict(os.environ, {"REQUESTS_CA_BUNDLE": "", "SSL_CERT_FILE": "", var: str(cert)}):
+                self.assertEqual(self.adlc._http("GET", url, bearer="pat"), {"slug": "repo"})

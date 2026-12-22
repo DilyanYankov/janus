@@ -23,6 +23,7 @@ import os
 import pathlib
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import time
@@ -126,22 +127,41 @@ JIRA_TYPES = {"bug": "bug", "story": "feature", "feature": "feature", "improveme
 JIRA_KEY = re.compile(r"^[A-Z][A-Z0-9_]+-\d+$")
 BITBUCKET_API = "https://api.bitbucket.org/2.0"
 BITBUCKET_PR = re.compile(r"bitbucket\.org/([^/]+)/([^/]+)/pull-requests/(\d+)")
+# Bitbucket Server / Data Center: <base>/projects/<PROJECT>/repos/<repo>/pull-requests/<n>, the base with any context path
+SERVER_PR = re.compile(r"^(https?://[^?#]+?)/projects/([^/]+)/repos/([^/]+)/pull-requests/(\d+)")
 
 
 class HttpError(Exception):
     pass
 
 
-def _http(method, url, auth=None, body=None, timeout=30):
-    """JSON over HTTPS with basic auth (email, token). Raises HttpError with the status and the start of the reply."""
+def _tls():
+    """The system's trusted CAs, plus an internal CA bundle when SSL_CERT_FILE or REQUESTS_CA_BUNDLE names one:
+    self-hosted servers often use a company CA, and Atlassian Cloud still needs the public ones."""
+    ctx = ssl.create_default_context()
+    for var in ("REQUESTS_CA_BUNDLE", "SSL_CERT_FILE"):
+        if os.environ.get(var):
+            try:
+                ctx.load_verify_locations(cafile=os.environ[var])
+            except (OSError, ssl.SSLError) as e:
+                raise HttpError(f"{var}={os.environ[var]} is not a readable CA bundle: {e}")
+    return ctx
+
+
+def _http(method, url, auth=None, body=None, timeout=30, bearer=None):
+    """JSON over HTTPS with basic auth (email, token) or a bearer token. Raises HttpError with the status and the
+    start of the reply."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data, method=method, headers={"Accept": "application/json"})
     if data is not None:
         req.add_header("Content-Type", "application/json")
     if auth:
         req.add_header("Authorization", "Basic " + base64.b64encode(f"{auth[0]}:{auth[1]}".encode()).decode())
+    if bearer:
+        req.add_header("Authorization", f"Bearer {bearer}")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        ctx = _tls() if url.startswith("https:") else None
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             raw = r.read()
     except urllib.error.HTTPError as e:
         raise HttpError(f"HTTP {e.code} from {method} {url.split('?')[0]}: "
@@ -217,18 +237,70 @@ def _md_to_jira(md):
 
 
 def _code_host(root, cfg):
-    """{"type": github | bitbucket | unknown, "repo": "owner/name", ...}: the config, filled in from origin."""
+    """{"type": github | bitbucket | bitbucket-server | unknown, "repo": "owner/name", "url": server base}: the
+    config, filled in from the origin remote."""
     h = dict(cfg.get("code_host") or {})
     if h.get("type", "auto") == "auto" or not h.get("repo"):
         url = git("remote", "get-url", "origin", cwd=root, check=False) or ""
-        m = re.search(r"(github\.com|bitbucket\.org)[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$", url)
-        if m:
-            if h.get("type", "auto") == "auto":
-                h["type"] = "github" if m.group(1) == "github.com" else "bitbucket"
-            h.setdefault("repo", f"{m.group(2)}/{m.group(3)}")
+        found = _host_of_remote(url)
+        if found and h.get("type", "auto") in ("auto", found["type"]):
+            for k, v in found.items():
+                h[k] = v if k == "type" else h.get(k) or v
     if h.get("type", "auto") == "auto":
         h["type"] = "unknown"
     return h
+
+
+def _host_of_remote(url):
+    m = re.search(r"(github\.com|bitbucket\.org)[:/]+([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    if m:
+        return {"type": "github" if m.group(1) == "github.com" else "bitbucket", "repo": f"{m.group(2)}/{m.group(3)}"}
+    # Bitbucket Server over HTTPS: https://host[:port][/context]/scm/<PROJECT>/<repo>.git (any user@ dropped)
+    m = re.match(r"^(https?)://(?:[^@/]+@)?([^/]+)(/.*?)?/scm/([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    if m:
+        return {"type": "bitbucket-server", "url": f"{m.group(1)}://{m.group(2)}{m.group(3) or ''}",
+                "repo": f"{m.group(4)}/{m.group(5)}"}
+    # over SSH on Bitbucket Server's port: ssh://git@host:7999/<project>/<repo>.git. The web address can't be
+    # read from it; https://<host> is a guess that code_host.url corrects.
+    m = re.match(r"^ssh://(?:[^@/]+@)?([^/:]+):7999/([^/]+)/([^/]+?)(?:\.git)?/?$", url)
+    if m:
+        return {"type": "bitbucket-server", "url": f"https://{m.group(1)}", "url_guessed": True,
+                "repo": f"{m.group(2)}/{m.group(3)}"}
+    return None
+
+
+def _server_token():
+    return os.environ.get("BITBUCKET_SERVER_TOKEN")
+
+
+def _server_repo_api(h):
+    project, repo = h["repo"].split("/", 1)
+    return f"{h['url'].rstrip('/')}/rest/api/1.0/projects/{project}/repos/{repo}"
+
+
+def _server_pr_view(url):
+    m = SERVER_PR.match(url)
+    token = _server_token()
+    if not token:
+        return {"error": "no BITBUCKET_SERVER_TOKEN: tell Janus when the PR merges (pr-check <id> --state merged)"}
+    base, project, repo, n = m.groups()
+    api = f"{base}/rest/api/1.0/projects/{project}/repos/{repo}/pull-requests/{n}"
+    try:
+        pr = _http("GET", api, bearer=token)
+        sha = ((pr.get("fromRef") or {}).get("latestCommit"))
+        builds = _http("GET", f"{base}/rest/build-status/1.0/commits/{sha}?limit=100", bearer=token).get("values", []) \
+            if sha else []
+        merge = _http("GET", api + "/merge", bearer=token) if pr.get("state") == "OPEN" else {}
+    except HttpError as e:
+        return {"error": str(e)}
+    failed = sorted({b.get("name") or b.get("key") or "build" for b in builds
+                     if b.get("state") in ("FAILED", "CANCELLED")})
+    pending = any(b.get("state") == "INPROGRESS" for b in builds)
+    conflicted = merge.get("conflicted") or merge.get("outcome") == "CONFLICTED"
+    return {"state": {"OPEN": "OPEN", "MERGED": "MERGED"}.get(pr.get("state"), "CLOSED"),
+            "mergeable": "CONFLICTING" if conflicted else "MERGEABLE" if merge else None,
+            "checks": "fail" if failed else "pending" if pending else "pass" if builds else "none",
+            "failed": failed}
 
 
 def _bitbucket_auth():
@@ -1459,6 +1531,8 @@ def _pr_view(root, url):
     """The PR's state from GitHub or Bitbucket, or {"error": ...}: never stops the caller (wait, the dashboard)."""
     if BITBUCKET_PR.search(url or ""):
         return _bitbucket_pr_view(load_config(root), url)
+    if SERVER_PR.match(url or ""):
+        return _server_pr_view(url)
     try:
         r = subprocess.run(["gh", "pr", "view", url, "--json", "state,mergeable,statusCheckRollup"], cwd=root,
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
@@ -1539,8 +1613,23 @@ def cmd_pr_preflight(a):
                 _http("GET", f"{api}/repositories/{h['repo']}", auth)
             except HttpError as e:
                 out["problems"].append(f"the Bitbucket token does not reach {h['repo']}: {e}")
+    elif h["type"] == "bitbucket-server":
+        out["url"] = h.get("url")
+        if not h.get("url") or "/" not in (h.get("repo") or ""):
+            out["problems"].append('set code_host in .adlc/config.json: {"type": "bitbucket-server", '
+                                   '"url": "https://<host>", "repo": "<PROJECT>/<repo>"}')
+        else:
+            if h.get("url_guessed"):
+                out["note"] = f"{h['url']} is guessed from the SSH remote; set code_host.url if the web address differs"
+            token = _server_token()
+            out["mode"] = "api" if token else "manual"
+            if token:
+                try:
+                    _http("GET", _server_repo_api(h), bearer=token)
+                except HttpError as e:
+                    out["problems"].append(f"the Bitbucket Server token does not reach {h['repo']} at {h['url']}: {e}")
     else:
-        out["problems"].append("origin is on neither github.com nor bitbucket.org; set code_host in the config")
+        out["problems"].append("origin is not on github.com, bitbucket.org or a Bitbucket Server; set code_host in the config")
     print(json.dumps(out, indent=2))
     if out["problems"]:
         sys.exit(1)
@@ -1579,8 +1668,29 @@ def cmd_pr_create(a):
         except HttpError as e:
             die(f"Bitbucket: {e}")
         url = r["links"]["html"]["href"]
+    elif h["type"] == "bitbucket-server":
+        if not h.get("url") or "/" not in (h.get("repo") or ""):
+            die('set code_host in .adlc/config.json: {"type": "bitbucket-server", "url": "https://<host>", '
+                '"repo": "<PROJECT>/<repo>"}')
+        api, token = _server_repo_api(h), _server_token()
+        project, repo = h["repo"].split("/", 1)
+        if not token:
+            link = (f"{h['url'].rstrip('/')}/projects/{project}/repos/{repo}/pull-requests?create&"
+                    + urllib.parse.urlencode({"sourceBranch": f"refs/heads/{head}", "targetBranch": f"refs/heads/{base}"}))
+            print(json.dumps({"manual": True, "create_url": link, "title": title,
+                              "next": f"Create the PR there with pr.md's title and body, then: "
+                                      f"adlc.py set {a.id} pr_url <its link>"}, indent=2))
+            return
+        ref = {"repository": {"slug": repo, "project": {"key": project}}}
+        try:
+            r = _http("POST", api + "/pull-requests", bearer=token, body={
+                "title": title, "description": body,
+                "fromRef": {"id": f"refs/heads/{head}", **ref}, "toRef": {"id": f"refs/heads/{base}", **ref}})
+        except HttpError as e:
+            die(f"Bitbucket Server: {e}")
+        url = r["links"]["self"][0]["href"]
     else:
-        die("origin is on neither github.com nor bitbucket.org; set code_host in the config")
+        die("origin is not on github.com, bitbucket.org or a Bitbucket Server; set code_host in the config")
     append_event(root, a.id, {"ev": "set", "key": "pr_url", "value": url})
     print(json.dumps({"url": url}))
 
