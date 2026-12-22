@@ -100,7 +100,7 @@ A self-hosted Bitbucket Server / Data Center works the same way, with `BITBUCKET
 
 It updates live: the server pushes a change the moment any task file changes.
 
-**Answering in the dashboard.** By default the session still asks each gate in the terminal, and picks up any gate you already answered in the dashboard instead of asking it. To answer only in the dashboard, set `gate_answers` to `dashboard`: the session then never asks, waits for your answers in the background, and keeps the agents busy meanwhile. You can still answer in the terminal ("approve T-003"). The first answer to a gate wins; a second one is refused.
+**Answering in the dashboard.** By default the session still asks each gate in the terminal, and picks up any gate you already answered in the dashboard instead of asking it. To answer only in the dashboard, set `gate_answers` to `dashboard`: the session then never asks, and keeps one background wait running for every task in the project, so an answer, an abort, a hold or a resume reaches it at once while the agents keep working. A decision no session has picked up after 20 seconds says so on its task row. An abort is complete the moment you give it: the task is aborted, and a split parent whose last subtask it was is closed, whether or not a session is running. You can still answer in the terminal ("approve T-003"). The first answer to a gate wins; a second one is refused.
 
 The server listens on localhost only. Its one write, answering a gate, goes through `adlc.py` and needs a token that the server puts into the page it serves, so other websites open in your browser cannot answer gates.
 

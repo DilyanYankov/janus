@@ -49,13 +49,13 @@ To run a hard or light gate:
    - **Light gates** offer **Continue** and **Abort**.
 4. Only after **Approve**, ask the **follow-ups**, the questions whose answers matter only once the artifact is accepted. Ask them from `<stage>-followups.json` in a second AskUserQuestion call: one question per entry, its options in order with the recommended one first and marked "(Recommended)". Explain simpler, Revise and Abort skip this step.
 5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback>" --answers '<[{"id": "D1", "answer": "<label>"}]>'`. For a typed "Other" answer, give the human's words with `"other": true`. `decide` gives every follow-up left unanswered its recommended option, and appends the outcome to the artifact as `## Settled at the <stage> gate`, so later stages read the settled version; do not edit the artifact yourself. If the human changed the artifact, `decide` records the approval as `edit` and says so: tell the next agent to read the artifact afresh. If `decide` refuses because the gate was already answered, the human answered it in the dashboard: run `ADLC wait <id> --timeout 0` and follow that answer instead.
-6. On **revise**: re-run the stage's agent with the feedback and the current artifact, then return to step 1. On **explain**: follow **Explain simpler** below, then return to step 3, which again asks the gate question alone, now without Explain simpler; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop.
+6. On **revise**: re-run the stage's agent with the feedback and the current artifact, then return to step 1. On **explain**: follow **Explain simpler** below, then return to step 3, which again asks the gate question alone, now without Explain simpler; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop work on that task only: drop it from the gate queue, ignore the report of any agent still running for it, and go on with the other tasks.
 
 A stage is complete only when its gate decision is recorded. Only then enter the next stage.
 
 ## Answers from the dashboard
 
-The dashboard's **Decide** button answers any open gate: Approve (Continue at light and escalation gates), Explain simpler, Revise with feedback, or Abort. It records the answer with `decide --by dashboard`. `ADLC wait <ids>` returns the dashboard answers this session has not picked up yet, as JSON (`id`, `stage`, `decision`, `note`, `answers`), and marks them picked up. With `--timeout 0` it only checks; without it, it waits until one arrives.
+The dashboard's **Decide** button answers any open gate: Approve (Continue at light and escalation gates), Explain simpler, Revise with feedback, or Abort. It records the answer with `decide --by dashboard`. `ADLC wait` returns the dashboard answers no session has picked up yet, for every task in the project, as JSON (`id`, `stage`, `decision`, `note`, `answers`), and marks them picked up. With `--timeout 0` it only checks; without it, it waits until one arrives. Run it without task ids: an answer can come for any task, including one on hold, queued, or whose gate opened after the wait started. Give ids only when another Janus session works in the same project, and then give every task of yours.
 
 **Picking an answer up.** Act on it as if the human had chosen it at step 3:
 - **approve**: `answers` holds one entry per follow-up: an option's label, a list of labels for a `multi` question, the human's own words when `other` is true (e.g. finding ids to fix), or the recommended option when `recommended` is true (the human left it). `decide` already wrote them into the artifact. Name in the chat the follow-ups that took the recommended option, pass the note to the next agent, and go on from step 6.
@@ -64,12 +64,12 @@ The dashboard's **Decide** button answers any open gate: Approve (Continue at li
 - **hold**, **resume**: the human put the task on hold in the dashboard, or resumed it. See **On hold**.
 - **merged**, **pr-problem**: news about a task's open PR. See **After the PR**.
 
-**`gate_answers: terminal`** (the default). Before asking each gate, run `ADLC wait <ids> --timeout 0` and pick up what it returns first: a gate answered in the dashboard is not asked again.
+**`gate_answers: terminal`** (the default). Before asking each gate, run `ADLC wait --timeout 0` and pick up what it returns first: a gate answered in the dashboard is not asked again.
 
-**`gate_answers: dashboard`.** The session never asks a gate question. At step 3, say in one line that the gate is open in the dashboard (`T-003 review is waiting on you in the dashboard`). When no task can move without the human:
-1. Start `ADLC wait <ids>` with Bash `run_in_background`, unless one is already running for this session.
-2. End the turn with the open gates in one line each, oldest first (`ADLC gates <ids>`), and say they can also answer here ("approve T-003", "revise T-004: …").
-3. When the wait finishes, pick up each answer it printed, then continue: keep agents busy, and start a new wait when there is nothing else to do.
+**`gate_answers: dashboard`.** The session never asks a gate question. At step 3, say in one line that the gate is open in the dashboard (`T-003 review is waiting on you in the dashboard`).
+1. Keep **exactly one** `ADLC wait` (no task ids) running with Bash `run_in_background` for as long as this session has tasks that are not done or aborted: start it with the first gate, and keep it running while agents work, so an answer, an abort, a hold or a resume is heard at once, whichever task it is for. Never start one per task or per gate; before starting one, check that the last one has finished.
+2. When nothing can move without the human, end the turn with the open gates in one line each, oldest first (`ADLC gates <ids>`), and say they can also answer here ("approve T-003", "revise T-004: …").
+3. When the wait finishes, pick up each answer it printed, start the next wait right away, then continue with the answers.
 
 An answer typed in the chat is recorded with `ADLC decide` as usual; for an approval, ask its follow-ups with AskUserQuestion, since the human is at the terminal. The running wait ignores answers given in the session.
 
@@ -106,7 +106,7 @@ Other tasks keep moving while the explainer works.
 One session can drive several tasks: those named when it started, and any the human adds later ("also run T-004", "start #12"), each starting as in **Start**. Keep the list of this session's tasks; it is the `<ids>` below. Each task has its own branch, worktree and task dir, so their subagents can run at the same time. The human answers one question at a time, so their gates form a queue:
 
 1. **Keep agents busy first.** Whenever a task can move without the human (a stage to start, a subagent's report to record, a summary walkthrough, a test loop back to Implement), do that before asking anything. Start subagents in the background, never wait on one when another task has something to do.
-2. **Then ask the queue's next gate.** First pick up dashboard answers (`ADLC wait <ids> --timeout 0`, see **Answers from the dashboard**). `ADLC gates <ids>` then lists the open gates, longest wait first. Ask the first one by the gate protocol; the question names how many more are waiting and which. With `gate_answers: dashboard`, wait for the dashboard instead of asking.
+2. **Then ask the queue's next gate.** First pick up dashboard answers (`ADLC wait --timeout 0`, see **Answers from the dashboard**). `ADLC gates <ids>` then lists the open gates, longest wait first. Ask the first one by the gate protocol; the question names how many more are waiting and which. With `gate_answers: dashboard`, wait for the dashboard instead of asking.
 3. **After each answer**, record it with `ADLC decide`, start that task's next step (step 1), and only then ask the next gate. An **Explain simpler** answer keeps its gate first: after the explanation, ask the same gate again, before the others.
 4. When no gate is open and every task's subagent is running, say which tasks are running and what each is doing, and wait for their reports.
 

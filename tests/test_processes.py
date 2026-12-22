@@ -189,6 +189,20 @@ class LatestBase(JanusTest):
         self.assertIn("commit them first", self.refused("update-branch", self.tid))
 
 
+class LongWait(JanusTest):
+    def test_a_waiting_session_hears_a_task_created_after_it_started(self):
+        env = {**os.environ, "ADLC_HOME": str(self.home)}
+        w = subprocess.Popen([sys.executable, str(ADLC), "--project", str(self.project), "wait", "--timeout", "20"],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", env=env)
+        self.addCleanup(lambda: w.poll() is None and w.kill())
+        tid = run_cli(self.project, "create", "--title", "Later").stdout and json.loads(
+            run_cli(self.project, "list", "--json").stdout)[-1]["id"]
+        run_cli(self.project, "await", tid, "--gate", "light")
+        run_cli(self.project, "decide", tid, "approve", "--by", "dashboard")
+        out, _ = w.communicate(timeout=15)
+        self.assertEqual([(g["id"], g["decision"]) for g in json.loads(out)], [(tid, "approve")])
+
+
 class Cli(JanusTest):
     def test_errors_and_non_ascii_text_survive_a_real_process(self):
         tid = self.new_task("Café ☕ menu")

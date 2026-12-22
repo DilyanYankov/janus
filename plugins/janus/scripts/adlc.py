@@ -1223,26 +1223,44 @@ def cmd_decide(a):
         print(f"{a.id} decision: edit ({gate['artifact']} was changed by the human; re-read it before going on)")
     else:
         print(f"{a.id} decision: {decision}")
+    if decision == "abort":
+        # an abort is complete here, whoever gave it: no session has to pick it up for its parent to roll up
+        _roll_up(root, a.id)
 
 
 PR_CHECK_S = 60  # how often a waiting session checks its tasks' open PRs
 
 
+def _task_ids(root):
+    tdir = adlc_dir(root) / "tasks"
+    return sorted(p.name for p in tdir.iterdir() if (p / "events.jsonl").exists()) if tdir.exists() else []
+
+
 def cmd_wait(a):
     """Return dashboard decisions the session has not picked up yet, waiting for one if there is none.
-    Each returned decision is marked picked up, so the next call does not return it again."""
+    Each returned decision is marked picked up, so the next call does not return it again. With no ids it
+    watches every task in the project, including tasks created or put on hold after it started."""
     root = project_root(a.project)
     for tid in a.ids:
         task_dir(root, tid)
     deadline = None if a.timeout is None else time.monotonic() + a.timeout
     next_pr_check = time.monotonic()
+    seen = {}  # task -> its event log's size and mtime when last read: unchanged logs are not derived again
     while True:
+        ids = a.ids or _task_ids(root)
         if a.timeout != 0 and time.monotonic() >= next_pr_check:  # a merged or failing PR wakes the session too
-            for tid in a.ids:
+            for tid in ids:
                 _pr_check(root, tid)
             next_pr_check = time.monotonic() + PR_CHECK_S
         found = []
-        for tid in a.ids:
+        for tid in ids:
+            try:
+                f = (adlc_dir(root) / "tasks" / tid / "events.jsonl").stat()
+            except OSError:
+                continue
+            if seen.get(tid) == (f.st_size, f.st_mtime_ns):
+                continue
+            seen[tid] = (f.st_size, f.st_mtime_ns)
             pd = derive(root, tid).get("pending_decision")
             if pd:
                 append_event(root, tid, {"ev": "ack"})
@@ -1281,14 +1299,20 @@ def cmd_status(a):
         _not_on_hold(root, a.id, "change its status")
     append_event(root, a.id, {"ev": "status", "status": a.status, "note": a.note or ""})
     print(f"{a.id} status: {a.status}")
-    # roll up: a split parent is done once every child is done or aborted
-    parent = derive(root, a.id)["parent"]
-    if parent and a.status in ("done", "aborted"):
-        pst = derive(root, parent)
-        kids = [derive(root, c)["status"] for c in pst["children"]]
-        if pst["status"] == "split" and all(k in ("done", "aborted") for k in kids):
-            append_event(root, parent, {"ev": "status", "status": "done", "note": "all subtasks finished"})
-            print(f"{parent} status: done (all subtasks finished)")
+    if a.status in ("done", "aborted"):
+        _roll_up(root, a.id)
+
+
+def _roll_up(root, tid):
+    """A split parent is done once every child is done or aborted."""
+    parent = derive(root, tid)["parent"]
+    if not parent:
+        return
+    pst = derive(root, parent)
+    kids = [derive(root, c)["status"] for c in pst["children"]]
+    if pst["status"] == "split" and all(k in ("done", "aborted") for k in kids):
+        append_event(root, parent, {"ev": "status", "status": "done", "note": "all subtasks finished"})
+        print(f"{parent} status: done (all subtasks finished)")
 
 
 def cmd_hold(a):
@@ -2120,7 +2144,7 @@ def main():
     s.set_defaults(fn=cmd_decide)
 
     s = sub.add_parser("wait", help="dashboard decisions not picked up yet; waits for one if there is none")
-    s.add_argument("ids", nargs="+")
+    s.add_argument("ids", nargs="*", help="only these tasks (default: every task in the project)")
     s.add_argument("--timeout", type=float, help="seconds to wait (0: just check); default: until one arrives")
     s.set_defaults(fn=cmd_wait)
 
