@@ -1266,7 +1266,8 @@ function syncDrawerDecide() {
 function followupsHtml(g) {
   const fus = g.followups || [];
   if (!fus.length) return "";
-  return `<div class="followups" id="decide-fus"><div class="fh">Answer with Approve</div>${fus.map((f, i) => {
+  const approve = g.kind === "hard" ? "Approve" : "Continue";
+  return `<div class="followups" id="decide-fus"><div class="fh">Answer with ${approve}</div>${fus.map((f, i) => {
     const type = f.multi ? "checkbox" : "radio", name = `fu-${i}`;
     return `<fieldset data-fu="${esc(f.id)}" data-multi="${f.multi ? 1 : 0}">
       <legend><span class="fid">${esc(f.id)}</span>${esc(f.question)}</legend>
@@ -1309,7 +1310,7 @@ function openDecide(t, focus) {
       ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
       ${followupsHtml(g)}
       <div><textarea id="decide-note" placeholder="Note"></textarea><div class="hint">${esc((g.followups || []).length
-        ? "For Revise: what should change (required). For Approve: anything the agents should know besides the answers above."
+        ? `For Revise: what should change (required). For ${g.kind === "hard" ? "Approve" : "Continue"}: anything the agents should know besides the answers above.`
         : NOTE_HINT[kind])}</div></div>
       <div class="result" id="decide-result" hidden></div>
       <div class="acts">${GATE_ACTIONS[kind].map(([d, label, cls]) =>
