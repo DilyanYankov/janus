@@ -62,6 +62,7 @@ The dashboard's **Decide** button answers any open gate: Approve (Continue at li
 - **revise**, **abort**: as at step 6, with the note as the feedback.
 - **explain**: follow **Explain simpler** below. The gate stays open.
 - **hold**, **resume**: the human put the task on hold in the dashboard, or resumed it. See **On hold**.
+- **merged**, **pr-problem**: news about a task's open PR. See **After the PR**.
 
 **`gate_answers: terminal`** (the default). Before asking each gate, run `ADLC wait <ids> --timeout 0` and pick up what it returns first: a gate answered in the dashboard is not asked again.
 
@@ -107,7 +108,7 @@ One session can drive several tasks: those named when it started, and any the hu
 3. **After each answer**, record it with `ADLC decide`, start that task's next step (step 1), and only then ask the next gate. An **Explain simpler** answer keeps its gate first: after the explanation, ask the same gate again, before the others.
 4. When no gate is open and every task's subagent is running, say which tasks are running and what each is doing, and wait for their reports.
 
-Present one task at a time: before each gate, show that task's id and title with its artifact, so answers never mix tasks. Revise and abort affect only that task. Pausing pauses only the tasks the human names; "pause everything" pauses each of them. A task on hold leaves the queue until the human resumes it (**On hold**). When every task is done, aborted, paused or on hold, give a one-line summary per task and end; with tasks on hold, keep a background `ADLC wait` running first, so that resuming one from the dashboard wakes the session.
+Present one task at a time: before each gate, show that task's id and title with its artifact, so answers never mix tasks. Revise and abort affect only that task. Pausing pauses only the tasks the human names; "pause everything" pauses each of them. A task on hold leaves the queue until the human resumes it (**On hold**). When every task is done, aborted, paused, on hold or waiting for its merge, give a one-line summary per task and end; with tasks on hold or waiting for a merge, keep a background `ADLC wait` running first, so that resuming one from the dashboard, or a merge, wakes the session.
 
 ## Stages
 
@@ -143,6 +144,14 @@ If any are to be fixed, return to Implement → Test with those finding IDs. The
 ### 7. PR: gate `hard`
 `ADLC stage <id> pr`. Read [pr.md](pr.md) and follow it: `janus:writer` drafts `pr.md`, you gate it, then commit, push and open the PR.
 
+### After the PR
+Recording `pr_url` puts the task in `awaiting-merge`: it waits for the human to merge, and its clock counts waiting. Tell the human the PR is open and go on with other tasks. Nothing to do until `ADLC wait` reports news; a blocking `ADLC wait` checks the open PRs of its tasks every minute, and the dashboard server checks them too (`ADLC pr-check` does it by hand). Keep a background `ADLC wait` running for a task waiting for its merge before you end, as for a task on hold.
+- **merged**: go to Close-out.
+- **pr-problem**: checks failed, the PR conflicts with the base branch, or it was closed (`note` says which). Open an escalation gate: `ADLC await <id> --gate escalation --question "<PR link>: <note>. Fix it?"`. **Continue** means fix it; **Revise** carries the human's own instructions; **Abort** ends the task (the PR stays as it is: say so).
+  - Fixing failing checks: `ADLC stage <id> implement`, and give the implementer the PR link and the failed check names; it reads the failure with `gh run view --log-failed` or `gh pr checks`.
+  - Fixing a conflict: `ADLC update-branch <id>`, which merges the latest base into the branch; when it lists conflicts, `ADLC stage <id> implement` with that list, and the implementer resolves them and finishes the merge (`finish` in the output).
+  - Then Test as usual, and back to the PR stage: `ADLC stage <id> pr`, a **light** gate "Push the fix to <PR link>?" with the digest of what changed, then commit with a message saying what the fix is, push, and `ADLC set <id> pr_url <the same url>`, which returns the task to waiting for the merge. A closed PR is not reopened by you: ask the human.
+
 ### 8. Close-out: gate `light`
 `ADLC stage <id> closeout`, then spawn `janus:writer` with job `closeout`. It writes `closeout.md`: a summary paragraph, the metrics, and **lessons** (what caused each loop or revision, and what would have prevented it). It also keeps the project's `.adlc/lessons.md`, which the analyst, planner and reviewer of later tasks read, so a mistake is not made twice. Gate it with the writer's report: for a GitHub task, the gate also approves posting the summary and metrics as an issue comment. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
 
@@ -173,6 +182,7 @@ First run `ADLC wait <id> --timeout 0`: an answer given in the dashboard while n
 - `awaiting-human`: re-present that stage's gate from step 2.
 - `working` or `paused`: re-run the current stage from its start. Its `ADLC stage` call restarts the clock.
 - `on-hold`: say why it is held (`hold` in `show`) and that resuming it is the human's call (**On hold**). Do not start it.
+- `awaiting-merge`: its PR is open (`pr` in `show`). Run `ADLC pr-check <id>`, then follow **After the PR**: merged goes to Close-out, a problem asks the human, otherwise it keeps waiting.
 - `split`: list its children and ask which to run.
 - `done` or `aborted`: report it and stop.
 

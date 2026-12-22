@@ -143,6 +143,16 @@ class Splits(JanusTest):
         self.assertEqual(self.state(parent)["status"], "done")
 
 
+class Rebuild(JanusTest):
+    def test_rebuild_derives_state_again_from_the_events(self):
+        a, b = self.new_task(), self.new_task()
+        f = self.task_dir(a) / "state.json"
+        f.write_text("{}", encoding="utf-8")  # as written by an older version
+        self.assertIn("rebuilt 2 tasks", self.ok("rebuild").out)
+        self.assertEqual(self.state(a)["id"], a)
+        self.assertIn("rebuilt 1 task", self.ok("rebuild", b).out)
+
+
 class Listing(JanusTest):
     def test_list_and_show(self):
         a, b = self.new_task("Alpha"), self.new_task("Beta")

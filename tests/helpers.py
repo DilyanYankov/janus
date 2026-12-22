@@ -97,7 +97,11 @@ class JanusTest(unittest.TestCase):
         self.project = base / "project"
         self.project.mkdir()
         env = mock.patch.dict(os.environ, {"ADLC_HOME": str(self.home),
-                                           "CLAUDE_CONFIG_DIR": str(base / "claude")})
+                                           "CLAUDE_CONFIG_DIR": str(base / "claude"),
+                                           # commits adlc.py makes (merges) need an author on CI machines
+                                           "GIT_AUTHOR_NAME": "Janus Test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+                                           "GIT_COMMITTER_NAME": "Janus Test",
+                                           "GIT_COMMITTER_EMAIL": "test@example.invalid"})
         env.start()
         self.addCleanup(env.stop)
         if self.use_git:
