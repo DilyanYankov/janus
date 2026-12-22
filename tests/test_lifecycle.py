@@ -153,6 +153,21 @@ class Rebuild(JanusTest):
         self.assertIn("rebuilt 1 task", self.ok("rebuild", b).out)
 
 
+class Family(JanusTest):
+    def test_a_subtask_sees_its_parent_and_siblings(self):
+        parent = self.new_task("Price check")
+        self.write(parent, "analysis.md", "# Analysis\n")
+        s1 = self.new_task("Parse items", "--parent", parent, "--start-stage", "plan")
+        s2 = self.new_task("Live search", "--parent", parent, "--start-stage", "plan", "--source-ref", "42")
+        self.ok("stage", s1, "plan")
+        fam = self.ok("family", s2).json()
+        self.assertEqual((fam["parent"]["id"], fam["parent"]["title"]), (parent, "Price check"))
+        self.assertEqual(fam["parent"]["analysis"], str(self.task_dir(parent) / "analysis.md"))
+        self.assertEqual([(x["id"], x["ref"], x["status"], x["this"]) for x in fam["siblings"]],
+                         [(s1, "S1", "working", False), (s2, "S2", "paused", True)])
+        self.assertIsNone(self.ok("family", parent).json()["parent"])
+
+
 class Listing(JanusTest):
     def test_list_and_show(self):
         a, b = self.new_task("Alpha"), self.new_task("Beta")

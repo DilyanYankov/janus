@@ -1500,6 +1500,29 @@ def _fmt_secs(s):
     return f"{s // 3600}h{(s % 3600) // 60:02d}m"
 
 
+def cmd_family(a):
+    """A subtask's parent and siblings, for agents that must see the whole split: the parent's goal is in its
+    analysis.md, each sibling's spec in its task.md. Subtasks are created in split order, so a sibling's place
+    among the parent's children is its S-number (`Depends on: S3` in a spec)."""
+    root = project_root(a.project)
+    task_dir(root, a.id)
+    st = derive(root, a.id)
+    if not st["parent"]:
+        print(json.dumps({"id": a.id, "parent": None}))
+        return
+    pst = derive(root, st["parent"])
+    pdir = task_dir(root, st["parent"])
+    sibs = []
+    for n, cid in enumerate(pst["children"], 1):
+        c = derive(root, cid)
+        sibs.append({"id": cid, "ref": f"S{n}", "title": c["title"], "status": c["status"],
+                     "stage": c["stage"], "dir": str(task_dir(root, cid)), "pr_url": c["pr_url"],
+                     "this": cid == a.id})
+    print(json.dumps({"id": a.id, "parent": {"id": pst["id"], "title": pst["title"], "dir": str(pdir),
+                                             "analysis": str(pdir / "analysis.md")},
+                      "siblings": sibs}, indent=2))
+
+
 def cmd_rebuild(a):
     """Derive state.json again from events.jsonl: after an update changes how state is derived."""
     root = project_root(a.project)
@@ -1734,6 +1757,10 @@ def main():
     s.add_argument("ids", nargs="*", help="only these tasks (default: every task in the project)")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_gates)
+
+    s = sub.add_parser("family", help="a subtask's parent and siblings (ids, S-numbers, status, dirs)")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_family)
 
     s = sub.add_parser("rebuild", help="derive state.json again from each task's events (after an update)")
     s.add_argument("ids", nargs="*", help="only these tasks (default: all)")
