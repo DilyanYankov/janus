@@ -54,7 +54,7 @@ To resume a task, in any session, run `/janus:run T-002`. Each task gets its own
 
 A task is **Paused** when nobody is working on it: you closed its session mid-stage (a plugin hook pauses it), you said "pause", or it is a subtask from a split that has not been started. A paused task's clock stops. Tasks waiting at a gate stay **Needs you**.
 
-**Lessons carry over.** Each close-out writes what caused the task's loops and revisions, and adds the lessons that apply beyond it to the project's `.adlc/lessons.md` (the first close-out seeds it from every earlier one). The analyst, planner and reviewer of later tasks read that file: the plan cites the lesson behind a test case (`AC2, L4`), and a review finding that repeats one says so (`repeats L4`), so the next close-out sharpens its wording. Each project's **Lessons** button in the dashboard shows the file; edit or delete lessons in it directly.
+**Lessons go into `AGENTS.md`.** When a task needed extra loops or revisions, and the cause would change how later tasks are analysed, planned or reviewed, the PR writer adds a one-line rule to the project's `AGENTS.md` under `## Lessons from past tasks`, as its own commit in the task's PR. So lessons are committed and reviewed like code, every clone and every person on the project shares the same set, and you can drop one at the PR gate or in review. The analyst, planner and reviewer of later tasks follow them. The close-out still records every cause in `closeout.md`.
 
 A task is **On hold** when it cannot go on until something else happens: another task has to finish first, or a person has to test something by hand. Put it on hold with **Put on hold** in an expanded task, or say "hold T-004 until T-002" or "hold T-004, needs a manual test on the phone". No agent works on a held task, and the session refuses to start one; an agent already running finishes, but its report waits. Time on hold is counted separately and stops the task's clock. When the other task is done, or for a manual test straight away, the held task appears in **Needs you** with **Resume**; nothing resumes on its own. Resume returns the task to where it was: an open gate opens again, and work that was under way picks up from its stage.
 
@@ -89,7 +89,6 @@ The server listens on localhost only. Its one write, answering a gate, goes thro
 | `.adlc/config.json` | Project settings (below) |
 | `.adlc/inbox/` | Local task source; finished tasks move to `inbox/done/` |
 | `.adlc/usage.json` | Tokens of the sessions that drove this project's tasks |
-| `.adlc/lessons.md` | What finished tasks taught, as numbered lessons; read by the analyst, planner and reviewer of later tasks |
 | `.adlc/tasks/T-NNN/` | `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `changes.diff`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`, plus `events.jsonl` (the source of truth) and `state.json` (derived from it) |
 | `~/.adlc/registry.json` | Projects the dashboard watches |
 | `~/.adlc/worktrees/<project>/<task>/` | One git worktree per task |

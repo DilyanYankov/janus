@@ -99,20 +99,6 @@ class Server(JanusTest):
                     f"/api/artifact?project={self.project}&id=../x&name=plan.md"):
             self.assertEqual(self.request("GET", bad)[0], 404, bad)
 
-    def test_lessons_are_counted_and_served(self):
-        self.new_task()
-        mine = lambda: next(p for p in json.loads(self.request("GET", "/api/state")[1])["projects"]
-                            if p["path"] == str(self.project))
-        q = f"/api/lessons?project={self.project}"
-        self.assertIsNone(mine()["lessons"])
-        self.assertEqual(self.request("GET", q)[0], 404)
-        text = ("# Lessons\n\nIntro.\n\n- **L1. Test bad input next to good.** Why. · For: plan · From: T-001\n"
-                "- **L3. Name the step.** Why. · For: plan, review · From: T-002\n- not a lesson\n")
-        (self.project / ".adlc" / "lessons.md").write_text(text, encoding="utf-8")
-        self.assertEqual(mine()["lessons"]["count"], 2)
-        self.assertEqual(self.request("GET", q), (200, text))
-        self.assertEqual(self.request("GET", "/api/lessons?project=/etc")[0], 404)
-
     def test_a_foreign_host_name_is_refused(self):
         self.assertEqual(self.request("GET", "/api/state", host="evil.example:80")[0], 403)
 

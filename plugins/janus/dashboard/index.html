@@ -196,8 +196,6 @@ h2 .h2-note { font: 400 12px system-ui, -apple-system, "Segoe UI", sans-serif; t
 .pr-btn { justify-self: end; padding: 6px 12px; border: 1px solid var(--border); border-radius: 8px; color: inherit;
   text-decoration: none; background: var(--surface-1); white-space: nowrap; }
 .pr-btn:hover { background: var(--hover); }
-h2 .h2-btn { font: 400 12px system-ui, -apple-system, "Segoe UI", sans-serif; text-transform: none; letter-spacing: 0;
-  margin-left: 10px; padding: 1px 8px; border-radius: 999px; cursor: pointer; vertical-align: 1px; }
 
 /* pipeline strip */
 .pipe { display: flex; gap: 2px; }
@@ -753,12 +751,6 @@ function sessionNote(p) {
   return `<span class="h2-note muted" title="${esc(tip)}">Sessions: ${money(k.usd, p.currency || DEFAULT_CURRENCY, k.unpriced)} · ${tok(k.new)} new tokens · ${tok(k.cache_read)} cached</span>`;
 }
 
-function lessonsButton(p) {
-  const l = p.lessons;
-  if (!l) return "";
-  return `<button class="h2-btn" data-lessons="${esc(p.path)}" title="What finished tasks here taught. The analyst, planner and reviewer read it before they start.">Lessons · ${l.count}</button>`;
-}
-
 function visibleTasks() {
   const pf = $("#proj").value, fin = $("#fin").checked;
   return DATA.projects.filter(p => !pf || p.path === pf)
@@ -840,7 +832,7 @@ function render() {
   $("#projects").innerHTML = !DATA.projects.length
     ? `<div class="card empty">No projects registered yet. In a repo, run <code>/janus:run</code> to set one up.</div>`
     : !anyTasks ? `<div class="card empty">No ${$("#fin").checked ? "" : "in-flight "}tasks. Drop a task file into <code>.adlc/inbox/</code> and run <code>/janus:run</code>.</div>`
-    : vis.filter(p => p.tasks.length).map(p => `<h2>${esc(p.name)}${p.missing ? ' <span class="muted">(folder missing)</span>' : ""}${lessonsButton(p)}${sessionNote(p)}</h2>
+    : vis.filter(p => p.tasks.length).map(p => `<h2>${esc(p.name)}${p.missing ? ' <span class="muted">(folder missing)</span>' : ""}${sessionNote(p)}</h2>
         <div class="colhead"><span>ID</span><span>Task</span><span>Pipeline</span><span>Status</span><span class="r">Loops</span><span class="r">Cost</span><span class="r">Total</span></div>
         <div class="card list">${p.tasks.map(taskRow).join("")}</div>`).join("");
 
@@ -1105,7 +1097,7 @@ function renderDiff(text, headings) {
   return html;
 }
 
-let viewer = { t: null, name: null };  // project instead of t: the project's lessons
+let viewer = { t: null, name: null };
 
 function docNav(t, active, headings) {
   return (t.docs || []).map(d => `
@@ -1148,26 +1140,7 @@ async function openArtifact(projectPath, id, name, keepScroll = false) {
   }
 }
 
-// The project's lessons from finished tasks, in the document drawer. No task: no gate bar, no task documents.
-async function openLessons(projectPath, keepScroll = false) {
-  const p = DATA.projects.find(x => x.path === projectPath);
-  if (!p) return;
-  viewer = { t: null, project: projectPath, name: "lessons.md", mtime: p.lessons?.mtime };
-  const scroll = $("#docs-main").scrollTop;
-  const r = await fetch(`/api/lessons?project=${encodeURIComponent(projectPath)}`);
-  const headings = [];
-  const body = r.ok ? renderMarkdown(await r.text(), headings) : `<p class="muted">No lessons yet.</p>`;
-  $("#docs-title").innerHTML = `<span class="muted">${esc(p.name)}</span> Lessons`;
-  $("#docs-nav").innerHTML = `<p class="muted" style="font-size:12px;margin:4px 6px">The close-out of each task adds what it taught. Edit or delete lessons in <code>.adlc/lessons.md</code>.</p>`;
-  $("#docs-main").innerHTML = `<div class="md-body">${body}</div>`;
-  $("#docs-main").scrollTop = keepScroll ? scroll : 0;
-  syncDrawerDecide();
-  if (!$("#docs").open) $("#docs").showModal();
-}
-
 document.addEventListener("click", (e) => {
-  const l = e.target.closest("[data-lessons]");
-  if (l) { openLessons(l.dataset.lessons); return; }
   const d = e.target.closest("[data-doc]");
   if (d && viewer.t) { openArtifact(viewer.t.project_path, viewer.t.id, d.dataset.doc); return; }
   const j = e.target.closest("[data-jump]");
@@ -1433,9 +1406,6 @@ async function poll() {
       const d = t && (t.docs || []).find(x => x.name === viewer.name);
       if (d && d.mtime !== viewer.mtime) openArtifact(t.project_path, t.id, viewer.name, true);
       else if (t) { viewer.t = t; syncDrawerDecide(); }
-    } else if ($("#docs").open && viewer.project) {
-      const p = DATA.projects.find(x => x.path === viewer.project);
-      if (p?.lessons && p.lessons.mtime !== viewer.mtime) openLessons(p.path, true);
     }
   } catch { $("#meta").textContent = "dashboard server unreachable"; }
 }
