@@ -35,6 +35,8 @@ except ImportError:  # Windows
 STAGES = ["intake", "analysis", "plan", "implement", "test", "review", "pr", "closeout"]
 DECISIONS = ["approve", "edit", "revise", "abort", "explain"]  # explain: re-explained, gate stays open
 FINAL_STATUSES = ["done", "split", "aborted"]
+AGENTS = ["analyst", "planner", "implementer", "tester", "reviewer", "explainer", "writer"]
+MODEL_ALIASES = ["opus", "sonnet", "haiku", "fable"]  # what the Agent tool's model parameter takes
 HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
 
 DEFAULT_CONFIG = {
@@ -48,6 +50,11 @@ DEFAULT_CONFIG = {
     "gate_answers": "terminal",     # terminal: the session asks each gate | dashboard: answered in the dashboard
     # costs are priced in USD (what the API bills) and shown in this currency; per_usd = units per 1 USD
     "currency": {"code": "EUR", "per_usd": 0.934, "as_of": "ECB reference rate, 2026-12-21"},
+    # the model each agent runs on: an alias the Agent tool takes, or "" for the session's own model
+    "models": {
+        "analyst": "", "planner": "", "implementer": "", "reviewer": "",
+        "tester": "sonnet", "explainer": "sonnet", "writer": "sonnet",
+    },
     "gates": {
         "intake": "light",
         "analysis": "hard",
@@ -315,8 +322,15 @@ def derive(root, tid):
         st["updated_at"] = ev["t"]
     st["since"] = st["updated_at"] if st["mode"] else None
     if runs:
-        tok = {**{k: 0 for k in SUM_KEYS}, "runs": len(runs), "by_stage": {}}
+        tok = {**{k: 0 for k in SUM_KEYS}, "runs": len(runs), "by_stage": {}, "by_agent": {}}
         for ev in runs.values():
+            ba = tok["by_agent"].setdefault((ev.get("agent") or "other").removeprefix("janus:"),
+                                            {"new": 0, "cache_read": 0, "usd": 0, "runs": 0, "models": []})
+            ba["runs"] += 1
+            ba["new"] += _new(ev)
+            ba["cache_read"] += ev.get("cache_read", 0)
+            ba["usd"] += ev.get("usd", 0)
+            ba["models"] = sorted(set(ba["models"]) | set(ev.get("models", [])))
             bs = tok["by_stage"].setdefault(ev.get("stage") or "other",
                                             {"new": 0, "cache_read": 0, "usd": 0, "runs": 0})
             bs["runs"] += 1
@@ -450,9 +464,9 @@ def _scan_usage(path, offset=0, last=None, sidechain=True):
     One message can be logged several times in a row (once per content block); `last`, [message id,
     its counts], carries the latest one between calls so it is counted once.
     sidechain=False skips records of subagents, for a main session's log.
-    Returns (counts, new offset, last, time of the first prompt or reply read)."""
+    Returns (counts, with the models seen; new offset; last; time of the first prompt or reply read)."""
     c = {k: 0 for k in SUM_KEYS}
-    first = None
+    first, models = None, set()
     with open(path, "rb") as f:
         f.seek(offset)
         for raw in f:
@@ -469,12 +483,15 @@ def _scan_usage(path, offset=0, last=None, sidechain=True):
             if not isinstance(m, dict) or not m.get("usage") or (r.get("isSidechain") and not sidechain):
                 continue
             mid, cur = m.get("id") or r.get("uuid"), _counts(m["usage"], m.get("model"))
+            if m.get("model") and m["model"] != "<synthetic>":
+                models.add(m["model"])
             if last and last[0] == mid:  # the same message again: its latest counts replace the earlier ones
                 for k in SUM_KEYS:
                     c[k] -= last[1].get(k, 0)
             for k in SUM_KEYS:
                 c[k] += cur[k]
             last = [mid, cur]
+    c["models"] = sorted(models)
     return c, offset, last, first
 
 
@@ -1007,6 +1024,13 @@ def cmd_release(a):
 
 def cmd_config_set(a):
     root = project_root(a.project)
+    if a.key.startswith("models."):
+        agent = a.key[len("models."):]
+        if agent not in AGENTS:
+            die(f"no agent {agent!r}; agents: {', '.join(AGENTS)}")
+        if a.value not in MODEL_ALIASES + ["", "inherit"]:
+            die(f"model {a.value!r} unknown; use {', '.join(MODEL_ALIASES)}, or inherit for the session's model")
+        a.value = "" if a.value == "inherit" else a.value
     f = adlc_dir(root) / "config.json"
     cfg = json.loads(f.read_text(encoding="utf-8"))
     try:

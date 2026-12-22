@@ -543,7 +543,7 @@ function detail(t) {
         ${t.parent ? `<dt>Parent</dt><dd>${esc(t.parent)}</dd>` : ""}
         ${t.children?.length ? `<dt>Subtasks</dt><dd>${t.children.map(esc).join(", ")}</dd>` : ""}
       </dl>
-      ${tokensByStage(t)}
+      ${tokensByStage(t)}${tokensByAgent(t)}
       <h3>Gate decisions</h3><ul class="timeline">${decisions}</ul>
     </div>
   </div>`;
@@ -681,6 +681,21 @@ function tokensByStage(t) {
       <dd>${money(b.usd, cur)} · <span class="muted">${tok(b.new)} new · ${tok(b.cache_read)} cached · ${b.runs} run${b.runs === 1 ? "" : "s"}</span></dd>`;
   }).join("");
   return `<h3>Cost per stage</h3><dl class="facts">${rows}</dl>`;
+}
+
+// Each Janus agent's cost and the model it ran on (models.<agent> in the project config picks it).
+const AGENT_ORDER = ["analyst", "planner", "implementer", "tester", "reviewer", "explainer", "writer"];
+function tokensByAgent(t) {
+  const k = t.tokens, cur = currencyOf(t), by = k?.by_agent;
+  if (!by || !Object.keys(by).length) return "";
+  const names = Object.keys(by).sort((a, b) => (AGENT_ORDER.indexOf(a) + 1 || 99) - (AGENT_ORDER.indexOf(b) + 1 || 99));
+  const model = m => m.replace(/^claude-/, "").replace(/-(\d+)-(\d+)$/, " $1.$2").replace(/-(\d+)$/, " $1");
+  const rows = names.map(a => {
+    const b = by[a], ms = (b.models || []).map(model).join(", ");
+    return `<dt>${esc(a[0].toUpperCase() + a.slice(1))}</dt>
+      <dd>${money(b.usd, cur)}${ms ? ` · ${esc(ms)}` : ""} · <span class="muted">${tok(b.new)} new · ${b.runs} run${b.runs === 1 ? "" : "s"}</span></dd>`;
+  }).join("");
+  return `<h3>Cost per agent</h3><dl class="facts">${rows}</dl>`;
 }
 
 function taskRow(t) {
