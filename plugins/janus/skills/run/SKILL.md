@@ -11,7 +11,7 @@ You are the **orchestrator** of one or more tasks' life cycles. Stage work happe
 
 `ADLC` below means `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/adlc.py`, run from the project root. It is the only writer of task state; every stage entry, gate and test result goes through it, because the dashboard's metrics are computed from its event log. Run `ADLC --help` for flags.
 
-Artifacts live in the task dir (`ADLC path <id>`): `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `walkthrough.md`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`. Link each one to the human as a clickable path when you present it.
+Artifacts live in the task dir (`ADLC path <id>`): `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `walkthrough.md`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`. Link each one to the human as a clickable path when you present it. The project's lessons from finished tasks are in `.adlc/lessons.md`; the agents read it themselves.
 
 ## You are a dispatcher
 
@@ -142,7 +142,7 @@ If any are to be fixed, return to Implement → Test with those finding IDs. The
 `ADLC stage <id> pr`. Read [pr.md](pr.md) and follow it: `janus:writer` drafts `pr.md`, you gate it, then commit, push and open the PR.
 
 ### 8. Close-out: gate `light`
-`ADLC stage <id> closeout`, then spawn `janus:writer` with job `closeout`. It writes `closeout.md`: a summary paragraph, the metrics, and **lessons** (what caused each loop or revision, and what would have prevented it). Gate it with the writer's report: for a GitHub task, the gate also approves posting the summary and metrics as an issue comment. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
+`ADLC stage <id> closeout`, then spawn `janus:writer` with job `closeout`. It writes `closeout.md`: a summary paragraph, the metrics, and **lessons** (what caused each loop or revision, and what would have prevented it). It also keeps the project's `.adlc/lessons.md`, which the analyst, planner and reviewer of later tasks read, so a mistake is not made twice. Gate it with the writer's report: for a GitHub task, the gate also approves posting the summary and metrics as an issue comment. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
 
 ## Pause
 

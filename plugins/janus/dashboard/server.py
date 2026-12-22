@@ -5,6 +5,7 @@ Serves index.html plus these endpoints, on 127.0.0.1 only:
   GET  /api/state                          all projects and their task states
   GET  /api/events                         Server-Sent Events: "change" whenever any task file changes
   GET  /api/artifact?project=<path>&id=<T-001>&name=<plan.md>   one task artifact (text)
+  GET  /api/lessons?project=<path>         the project's lessons from finished tasks (.adlc/lessons.md)
   POST /api/decide                         answer an open gate, through `adlc.py decide`
 
 The only write is /api/decide, and it goes through adlc.py, the single writer of task state. It needs
@@ -31,6 +32,7 @@ ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "walkthrough
              "review.md", "pr.md", "closeout.md", "changes.diff", "analysis-explained.md", "plan-explained.md",
              "review-explained.md", "pr-explained.md"}
 TASK_ID = re.compile(r"^T-\d+$")
+LESSON = re.compile(r"^- \*\*L\d+\.", re.M)  # one lesson in .adlc/lessons.md
 ADLC = HERE.parent / "scripts" / "adlc.py"
 TOKEN = secrets.token_urlsafe(24)  # new on every start; only pages this server served know it
 DASHBOARD_DECISIONS = {"approve", "revise", "abort", "explain"}
@@ -123,11 +125,12 @@ def fingerprint():
         if f.exists():
             sig.append((f.name, f.stat().st_mtime_ns))
     for p in registry():
-        try:
-            st = os.stat(os.path.join(p["path"], ".adlc", "usage.json"))
-            sig.append((p["path"], st.st_mtime_ns, st.st_size))
-        except OSError:
-            pass
+        for name in ("usage.json", "lessons.md"):
+            try:
+                st = os.stat(os.path.join(p["path"], ".adlc", name))
+                sig.append((p["path"], name, st.st_mtime_ns, st.st_size))
+            except OSError:
+                pass
         tdir = os.path.join(p["path"], ".adlc", "tasks")
         try:
             for task in os.scandir(tdir):
@@ -138,6 +141,16 @@ def fingerprint():
         except OSError:
             continue
     return hash(tuple(sig))
+
+
+def lessons(root):
+    """How many lessons the project has learned, and when the file last changed; None before the first."""
+    f = root / ".adlc" / "lessons.md"
+    try:
+        return {"count": len(LESSON.findall(f.read_text(encoding="utf-8", errors="replace"))),
+                "mtime": f.stat().st_mtime}
+    except OSError:
+        return None
 
 
 def state():
@@ -173,7 +186,8 @@ def state():
             pass
         projects.append({"name": p.get("name", root.name), "path": str(root),
                          "missing": not root.exists(), "tasks": tasks, "gates": gates,
-                         "session_tokens": session_tokens(root), "currency": currency})
+                         "session_tokens": session_tokens(root), "currency": currency,
+                         "lessons": lessons(root)})
     return {"projects": projects}
 
 
@@ -249,6 +263,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, "not found", "text/plain")
             f = pathlib.Path(q["project"]) / ".adlc" / "tasks" / q["id"] / q["name"]
             if not f.exists():
+                return self.send(404, "not found", "text/plain")
+            return self.send(200, f.read_text(encoding="utf-8"), "text/plain; charset=utf-8")
+        if u.path == "/api/lessons":
+            project = parse_qs(u.query).get("project", [""])[0]
+            f = pathlib.Path(project) / ".adlc" / "lessons.md"
+            if project not in {p["path"] for p in registry()} or not f.exists():
                 return self.send(404, "not found", "text/plain")
             return self.send(200, f.read_text(encoding="utf-8"), "text/plain; charset=utf-8")
         self.send(404, "not found", "text/plain")

@@ -71,5 +71,24 @@ Implementation loops <n> · test failures <n> · revisions <n> · review finding
 
 When there were no loops or revisions, say so in one line under Lessons.
 
+### Update the project's lessons
+`lessons.md` in the project's `.adlc/` folder (two levels above the task dir) carries what finished tasks taught into later ones: the analyst, planner and reviewer read it before they start. You keep it.
+
+If it does not exist yet, create it from the `## Lessons` sections of every `closeout.md` under `.adlc/tasks/`, this one included. Otherwise add this task's lessons to it.
+
+```markdown
+# Lessons
+
+What earlier tasks in this project taught. Janus's analyst, planner and reviewer read this file before they start. Edit or delete any lesson; keep the ids.
+
+- **L1. <the rule, as an instruction>** <what went wrong without it, in one or two sentences> · For: <analysis | plan | review, one or more> · From: <task ids>
+```
+
+- Add a lesson only when it would change how a *later* task in this project is analysed, planned or reviewed. What applies to this task alone stays in `closeout.md`.
+- When this task's cause is already a lesson, add the task id to its **From** list instead of a new lesson. When a later task repeats a lesson its plan cited (`(L4)` in the plan), the wording did not work: make it more concrete.
+- Ids are permanent: a new lesson takes the next number, and a deleted or merged id is never reused.
+- Keep it to 25 lessons at most. Past that, merge the closest ones into the lower id and note "(merged L7)".
+- The human may edit the file. Their wording wins: do not rewrite a lesson you did not just add, except to add a task id or after it failed as above.
+
 ### Return
-At most 6 lines: the paragraph's first sentence, the headline metrics, and the main lesson.
+At most 6 lines: the paragraph's first sentence, the headline metrics, the main lesson, and the lessons file changes ("Lessons: added L9; L3 now also from T-012").
