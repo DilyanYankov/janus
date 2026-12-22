@@ -55,6 +55,8 @@ DEFAULT_CONFIG = {
         "analyst": "", "planner": "", "implementer": "", "reviewer": "",
         "tester": "sonnet", "explainer": "sonnet", "writer": "sonnet",
     },
+    # Explain simpler at hard gates: ask (when the human chooses it) | auto (written as soon as the gate opens)
+    "explain": {"analysis": "ask", "plan": "ask", "review": "ask", "pr": "ask"},
     "gates": {
         "intake": "light",
         "analysis": "hard",
@@ -255,6 +257,8 @@ def derive(root, tid):
             st["gate"] = {"stage": st["stage"], "kind": ev.get("gate"), "question": ev.get("question", ""),
                           "artifact": ev.get("artifact"), "artifact_sha": ev.get("artifact_sha"),
                           "opened": ev["t"], "followups": ev.get("followups", [])}
+            if ev.get("explain") == "auto":  # explained without being asked: Explain simpler is not offered again
+                st["gate"]["explained_at"], st["gate"]["auto_explained"] = ev["t"], True
         elif kind == "decision":
             dec = ev["decision"]
             st["decisions"].append({"t": ev["t"], "stage": st["stage"], "decision": dec,
@@ -866,9 +870,16 @@ def cmd_await(a):
     if a.artifact:
         # fingerprint what the human is shown, so approve can tell whether they edited it
         ev["artifact"], ev["artifact_sha"] = a.artifact, _hash(d / a.artifact)
+    stage = derive(root, a.id)["stage"]
+    auto = a.gate == "hard" and load_config(root).get("explain", {}).get(stage) == "auto"
+    if auto:
+        ev["explain"] = "auto"
     append_event(root, a.id, ev)
     print(f"{a.id} awaiting human ({a.gate})")
-    if a.gate == "hard":
+    if auto:
+        print(f"This gate is explained automatically (explain.{stage}: auto). Spawn janus:explainer now, in the "
+              "background, and ask the gate only when it returns, with Approve | Revise | Abort.")
+    elif a.gate == "hard":
         # the reminder lands next to the AskUserQuestion call, where options tend to drift
         print("Ask the gate question alone, with exactly these options in this order: "
               "Approve | Explain simpler | Revise | Abort. Once Explain simpler has been chosen at this gate, "
@@ -1060,6 +1071,12 @@ def cmd_release(a):
 
 def cmd_config_set(a):
     root = project_root(a.project)
+    if a.key.startswith("explain."):
+        stage = a.key[len("explain."):]
+        if stage not in ("analysis", "plan", "review", "pr"):
+            die("explain is set for the hard-gate stages: analysis, plan, review, pr")
+        if a.value not in ("ask", "auto"):
+            die("explain.<stage> is ask (when the human chooses it) or auto (as soon as the gate opens)")
     if a.key.startswith("models."):
         agent = a.key[len("models."):]
         if agent not in AGENTS:

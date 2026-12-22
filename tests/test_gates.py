@@ -97,6 +97,47 @@ class ExplainSimpler(JanusTest):
         self.assertIn("only at hard gates", self.refused("decide", tid, "explain"))
 
 
+class ExplainAutomatically(JanusTest):
+    def test_an_auto_gate_is_explained_as_it_opens(self):
+        self.ok("config-set", "explain.plan", "auto")
+        tid = self.new_task()
+        self.ok("stage", tid, "plan")
+        r = self.ok("await", tid, "--gate", "hard", "--question", "Approve the plan?")
+        self.assertIn("Spawn janus:explainer now", r.out)
+        st = self.state(tid)
+        self.assertEqual(st["gate"]["explained_at"], st["gate"]["opened"])
+        self.assertTrue(st["gate"]["auto_explained"])
+        self.assertEqual(st["stages"]["plan"].get("explanations", 0), 0)  # counts only the ones the human asked for
+        self.assertIn("already chosen", self.refused("decide", tid, "explain"))
+
+    def test_a_reopened_gate_is_explained_again(self):
+        self.ok("config-set", "explain.plan", "auto")
+        tid = self.new_task()
+        self.at_gate(tid, "plan")
+        self.ok("decide", tid, "revise", "--note", "smaller")
+        self.clock.advance(60)
+        self.ok("await", tid, "--gate", "hard")
+        self.assertEqual(self.state(tid)["gate"]["explained_at"], self.clock.now())
+
+    def test_other_gates_still_ask(self):
+        self.ok("config-set", "explain.plan", "auto")
+        tid = self.new_task()
+        r = self.ok("stage", tid, "analysis") and self.ok("await", tid, "--gate", "hard")
+        self.assertNotIn("explained automatically", r.out)
+        self.assertNotIn("explained_at", self.state(tid)["gate"])
+        self.ok("decide", tid, "explain")
+
+    def test_a_light_gate_is_never_explained(self):
+        self.ok("config-set", "explain.review", "auto")
+        tid = self.new_task()
+        self.at_gate(tid, "review", gate="light")
+        self.assertNotIn("explained_at", self.state(tid)["gate"])
+
+    def test_the_setting_is_checked(self):
+        self.assertIn("hard-gate stages", self.refused("config-set", "explain.intake", "auto"))
+        self.assertIn("ask", self.refused("config-set", "explain.plan", "always"))
+
+
 class Followups(JanusTest):
     def test_unanswered_questions_take_the_recommended_option(self):
         tid = self.new_task()
