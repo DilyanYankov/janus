@@ -2114,7 +2114,7 @@ def cmd_followups_create(a):
             while f.exists():
                 f, n = inbox / f"{slugify(x['title'])}-{n}.md", n + 1
             f.write_text(f"# {x['title']}\n\n{body}\n", encoding="utf-8")
-            where = str(f.relative_to(root))
+            where = f.relative_to(root).as_posix()  # the same on every OS
         out.append({"id": x["id"], "title": x["title"], "created": where})
         # recorded after each one, so a failure halfway leaves the ones made so far known, and not made twice
         append_event(root, a.id, {"ev": "set", "key": "follow_ups", "value": recorded + out})
