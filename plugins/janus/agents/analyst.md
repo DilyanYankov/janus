@@ -13,6 +13,11 @@ Read `AGENTS.md` at the project root when it exists, with its `## Lessons from p
 Read the task, then read the code it touches until you can name the affected files. Use `git log` on those files where the history explains intent. The code is read-only for you; you write only `analysis.md`, and when needed `analysis-followups.json` and `split-S<n>.md` (below). If the orchestrator passed human feedback from a revise, address every point of it.
 
 ## Classify
+- **kind**: what the task delivers, which decides what each later stage does.
+  - `code`: a change to the code, tests and all.
+  - `doc`: a document committed to the repo: an ADR, a high-level design (HLD), a runbook, a guide.
+  - `research`: an answer to a question, as findings and a recommendation, with nothing merged. A spike is research.
+  When the task asks for a decision to be made and recorded, it is `doc` (an ADR); when it only asks what is true or what to choose, it is `research`.
 - **type**: feature | bug | refactor | chore | spike | docs
 - **size**: S (< 1h of agent work, one area) · M (a few files, one area) · L (several areas) · XL (needs a split)
 - **split**: yes when the task holds independently shippable parts, spans unrelated areas, or would exceed one reviewable PR (about 400 changed lines). Each subtask must be shippable alone, in dependency order.
@@ -22,6 +27,7 @@ Read the task, then read the code it touches until you can name the affected fil
 
 ```markdown
 ---
+kind: <code|doc|research>
 type: <type>
 size: <S|M|L|XL>
 split: <yes|no>
@@ -34,6 +40,7 @@ clarity: <clear|gaps>
 
 ## Acceptance criteria
 - [ ] AC1: <observable, checkable outcome>
+<!-- doc and research: what the document must answer or settle, each checkable by reading it ("names the chosen option and the two rejected ones with a reason each") -->
 
 ## Affected areas
 - `<path>`: <why it changes>
@@ -62,4 +69,4 @@ When there are open questions, also write `analysis-followups.json` in the task 
 ```
 2-4 options each, the recommended one included. The human answers these with Approve, in the terminal or the dashboard.
 
-Return a report of at most 10 lines and 1,200 characters; the orchestrator shows it at the gate without reading `analysis.md`: type, size, split yes/no (with subtask titles), clarity, the acceptance criteria in one line each (or their count when more than 5), each open question with its suggested default, and the riskiest point.
+Return a report of at most 10 lines and 1,200 characters; the orchestrator shows it at the gate without reading `analysis.md`: kind, type, size, split yes/no (with subtask titles), clarity, the acceptance criteria in one line each (or their count when more than 5), each open question with its suggested default, and the riskiest point.

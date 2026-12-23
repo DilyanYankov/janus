@@ -60,6 +60,13 @@ A task is **On hold** when it cannot go on until something else happens: another
 
 **Your turn** is for the part of a task only you can do: record real data against a live account, sign in, try it on a device. The agents do everything around it, then write the steps to `human-steps.md`, with commands to copy for Mac / Linux and Windows. The task appears in **Needs you** as **Your turn**, with the steps under **Your steps**; tick them off as you go (only your browser remembers the ticks). Answer **Done** when you have finished: Janus runs the task's check (a test the agents named) in the worktree, and while it fails it shows you its output and records nothing. **Can't do it** hands the task back with your reason, so the agents can find another way. In the terminal the same three answers are asked. Use **On hold** instead for a manual test that comes with no steps and leaves the agents nothing to do.
 
+**Documents and research.** Not every task is code. The analyst gives each task a kind: **code**, **doc** (a document committed to the repo, such as an ADR, a high-level design or a guide) or **research** (a question answered with findings and a recommendation, nothing merged). Doc and research tasks run the same stages and gates, but three stages do other work, and the dashboard names them so:
+- **Outline** (Plan): sections, sources, the options to compare and what will be checked. For an ADR, the decision itself is a question at this gate, so you make it and the document records it.
+- **Draft** (Implement): the author agent writes the document in the worktree, or `findings.md`.
+- **Check** (Test): every path, claim about the code and link is verified.
+
+Review uses a checklist for documents. A doc task ends in a PR like code; a research task skips the PR, and its findings go to the issue with the close-out. When research or a design leaves work to do, the close-out proposes follow-up tasks; after you approve them at its gate, Janus creates them where your tasks come from: GitHub issues, Jira issues or inbox files. The dashboard's cycle time and implementation loops count code tasks only.
+
 ## GitHub issues
 
 With the GitHub source:
@@ -113,7 +120,7 @@ The server listens on localhost only. Its one write, answering a gate, goes thro
 | `.adlc/config.json` | Project settings (below) |
 | `.adlc/inbox/` | Local task source; finished tasks move to `inbox/done/` |
 | `.adlc/usage.json` | Tokens of the sessions that drove this project's tasks |
-| `.adlc/tasks/T-NNN/` | `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `human-steps.md` (when a task needs you), `changes.diff`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`, plus `events.jsonl` (the source of truth) and `state.json` (derived from it) |
+| `.adlc/tasks/T-NNN/` | `task.md`, `analysis.md`, `plan.md`, `impl-report.md`, `findings.md` (research), `follow-up-tasks.json` (proposed follow-ups), `human-steps.md` (when a task needs you), `changes.diff`, `test-report.md`, `review.md`, `pr.md`, `closeout.md`, plus `events.jsonl` (the source of truth) and `state.json` (derived from it) |
 | `~/.adlc/registry.json` | Projects the dashboard watches |
 | `~/.adlc/worktrees/<project>/<task>/` | One git worktree per task |
 

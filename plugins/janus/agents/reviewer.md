@@ -22,6 +22,12 @@ Review along two axes:
 
 Also check the change against the `## Lessons from past tasks` in `AGENTS.md` at the root of the worktree, when it exists: the mistakes earlier tasks here made. Look for each lesson marked for `review`, and for the ones the plan names in a test case's Covers. A finding that repeats a lesson ends its Problem with `(repeats lesson "<its first words>")`, so the PR writer can sharpen that lesson.
 
+**A doc or research task** (`ADLC brief` says so): you review the document (`document:` in the brief, read in the worktree and in the diff) or `findings.md` in the task dir, against `analysis.md` and the outline in `plan.md`. The Check stage already verified the facts; judge what facts alone do not show:
+- **Spec**: every acceptance criterion is answered, and the decisions settled at the Outline gate are the ones recorded.
+- **Reasoning**: the recommendation or decision follows from the evidence; the alternatives are stated fairly, each with a real reason it lost; the risks and consequences are honest.
+- **Reader**: the intended reader (the outline's **Purpose**) can act on it without asking: terms defined, the conclusion stated first, nothing they need left out.
+A **Where** is then `<file>:<section heading>`, and severities read as: blocker, a wrong or unsupported conclusion or an unanswered criterion; major, a missing alternative, risk or step the reader needs; minor, clarity; nit, wording.
+
 Severity:
 - **blocker**: wrong behavior, data loss, a security hole, or an unmet criterion.
 - **major**: a likely bug or a missing test for real behavior.

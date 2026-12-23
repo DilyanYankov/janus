@@ -40,7 +40,7 @@ except ImportError:  # Windows
 STAGES = ["intake", "analysis", "plan", "implement", "test", "review", "pr", "closeout"]
 DECISIONS = ["approve", "edit", "revise", "abort", "explain"]  # explain: re-explained, gate stays open
 FINAL_STATUSES = ["done", "split", "aborted"]
-AGENTS = ["analyst", "planner", "implementer", "tester", "reviewer", "explainer", "writer"]
+AGENTS = ["analyst", "planner", "implementer", "author", "tester", "reviewer", "explainer", "writer"]
 MODEL_ALIASES = ["opus", "sonnet", "haiku", "fable"]  # what the Agent tool's model parameter takes
 HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
 
@@ -59,7 +59,7 @@ DEFAULT_CONFIG = {
     "currency": {"code": "EUR", "per_usd": 0.934, "as_of": "ECB reference rate, 2026-12-21"},
     # the model each agent runs on: an alias the Agent tool takes, or "" for the session's own model
     "models": {
-        "analyst": "", "planner": "", "implementer": "", "reviewer": "",
+        "analyst": "", "planner": "", "implementer": "", "author": "", "reviewer": "",
         "tester": "sonnet", "explainer": "sonnet", "writer": "sonnet",
     },
     # Explain simpler at hard gates: ask (when the human chooses it) | auto (written as soon as the gate opens)
@@ -403,6 +403,8 @@ def derive(root, tid):
         "project_path": str(root),
         "title": "",
         "type": None,
+        "kind": "code",           # code | doc (a document committed by PR) | research (findings, no PR)
+        "document": None,         # doc tasks: the document's path in the worktree
         "parent": None,
         "children": [],
         "source": {},
@@ -1060,6 +1062,9 @@ def cmd_create(a):
         source["ref"] = a.source_ref
     inherited = STAGES[:STAGES.index(a.start_stage)] if a.start_stage else []
     tid, d = _create(root, a.title, body, source, a.parent, a.type, inherited)
+    kind = a.kind or (derive(root, a.parent)["kind"] if a.parent else "code")  # a subtask is its parent's kind
+    if kind != "code":
+        append_event(root, tid, {"ev": "set", "key": "kind", "value": kind})
     if a.parent:
         # queued until someone runs it; `ADLC stage <id> <stage>` starts it
         append_event(root, tid, {"ev": "pause", "stage": a.start_stage or "intake", "reason": "not started"})
@@ -1370,6 +1375,17 @@ def cmd_test(a):
                       "impl_loops": st["impl_loops"], "max_test_loops": cfg["max_test_loops"]}))
 
 
+KINDS = ("code", "doc", "research")
+
+
+def _doc_path(v):
+    """A doc task's document: a Markdown file inside the worktree, given relative to it."""
+    p = pathlib.PurePosixPath(str(v).replace("\\", "/"))
+    if p.is_absolute() or ".." in p.parts or p.suffix.lower() != ".md" or ":" in str(v):
+        die(f"document must be a .md path inside the worktree, relative to it (docs/adr/0007-x.md): {v}")
+    return str(p)
+
+
 def cmd_set(a):
     root = project_root(a.project)
     task_dir(root, a.id)
@@ -1377,6 +1393,10 @@ def cmd_set(a):
         value = json.loads(a.value)
     except json.JSONDecodeError:
         value = a.value
+    if a.key == "kind" and value not in KINDS:
+        die(f"kind is one of {', '.join(KINDS)}")
+    if a.key == "document":
+        value = _doc_path(value)
     append_event(root, a.id, {"ev": "set", "key": a.key, "value": value})
     print(f"{a.id} {a.key} = {json.dumps(value)}")
 
@@ -2050,6 +2070,57 @@ def cmd_source_close(a):
         print(f"moved {f.relative_to(root)} -> {dest.relative_to(root)}")
 
 
+def cmd_followups_create(a):
+    """Create the follow-up tasks a close-out proposed (follow-up-tasks.json in the task dir), where the
+    project's tasks come from: GitHub issues, Jira issues, or files in the local inbox."""
+    root = project_root(a.project)
+    d = task_dir(root, a.id)
+    st, cfg = derive(root, a.id), load_config(root)
+    try:
+        proposed = json.loads((d / "follow-up-tasks.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        die(f"no readable follow-up-tasks.json in {a.id}'s task dir: {e}")
+    if not isinstance(proposed, list) or not all(isinstance(x, dict) and x.get("id") and x.get("title")
+                                                 for x in proposed):
+        die("follow-up-tasks.json: expected a list of {id, title, body}")
+    only = {x.strip() for x in a.only.split(",")} if a.only else None
+    if only and only - {x["id"] for x in proposed}:
+        die(f"--only names follow-ups that are not proposed: {', '.join(sorted(only - {x['id'] for x in proposed}))}")
+    recorded = list(st.get("follow_ups") or [])
+    done = {x["id"] for x in recorded}
+    src, kind = st["source"], cfg["task_source"]["type"]
+    out = []
+    for x in proposed:
+        if (only and x["id"] not in only) or x["id"] in done:
+            continue
+        ref = f"#{src['ref']}" if src.get("type") == "github" else src.get("ref") or a.id
+        body = f"{x.get('body', '').strip()}\n\nFollow-up from {ref} · proposed by Janus ({a.id})".strip()
+        if kind == "github":
+            where = gh("issue", "create", "-R", gh_repo(root, cfg), "--title", x["title"], "--body", body, cwd=root)
+        elif kind == "jira":
+            project = src.get("project") or (src["ref"].split("-")[0] if src.get("type") == "jira" else None) \
+                or cfg["task_source"].get("project")
+            if not project:
+                die("no Jira project to create the follow-ups in: set task_source.project")
+            itype = cfg["task_source"].get("followup_type") or "Task"
+            r = _jira(cfg, "POST", "issue", {"fields": {"project": {"key": project}, "issuetype": {"name": itype},
+                                                         "summary": x["title"], "description": _md_to_jira(body)}})
+            where = f"{_jira_site(cfg)}/browse/{r['key']}"
+        else:
+            inbox = root / cfg["task_source"].get("path", ".adlc/inbox")
+            inbox.mkdir(parents=True, exist_ok=True)
+            f = inbox / f"{slugify(x['title'])}.md"
+            n = 2
+            while f.exists():
+                f, n = inbox / f"{slugify(x['title'])}-{n}.md", n + 1
+            f.write_text(f"# {x['title']}\n\n{body}\n", encoding="utf-8")
+            where = str(f.relative_to(root))
+        out.append({"id": x["id"], "title": x["title"], "created": where})
+        # recorded after each one, so a failure halfway leaves the ones made so far known, and not made twice
+        append_event(root, a.id, {"ev": "set", "key": "follow_ups", "value": recorded + out})
+    print(json.dumps(out))
+
+
 def cmd_path(a):
     root = project_root(a.project)
     print(task_dir(root, a.id))
@@ -2097,7 +2168,7 @@ def cmd_rebuild(a):
     print(f"rebuilt {len(ids)} task{'s' if len(ids) != 1 else ''}")
 
 
-BRIEF_KEYS = ("id", "title", "stage", "status", "gate", "hold", "pending_decision", "parent", "children",
+BRIEF_KEYS = ("id", "title", "kind", "document", "stage", "status", "gate", "hold", "pending_decision", "parent", "children",
               "worktree", "branch", "base_sha", "pr_url", "impl_loops", "test_failures")
 
 
@@ -2122,14 +2193,16 @@ def cmd_brief(a):
     st = derive(root, a.id)
     cfg = load_config(root)
     review_rounds = st["stages"]["review"]["visits"]
-    lines = [f"{st['id']} · {st['title']} · stage {st['stage']} (implementation loops {st['impl_loops']}, "
+    lines = [f"{st['id']} · {st['title']} · {st['kind']} task · stage {st['stage']} (implementation loops {st['impl_loops']}, "
              f"test failures {st['test_failures']}, review rounds {review_rounds})",
              f"project: {root}",
              f"task dir: {d} (files: {', '.join(sorted(f.name for f in d.iterdir() if f.is_file() and not f.name.startswith('.') and f.name not in ('events.jsonl', 'state.json')))})"]
     if st["worktree"]:
         lines.append(f"worktree: {st['worktree']} · branch {st['branch']} · base commit {st['base_sha']} "
                      f"(base branch {cfg['base_branch']})")
-    if cfg.get("test_command"):
+    if st["document"]:
+        lines.append(f"document: {st['document']} (in the worktree)")
+    if cfg.get("test_command") and st["kind"] == "code":
         lines.append(f"test command: {cfg['test_command']}")
     src = st["source"]
     if src.get("ref") or src.get("url"):
@@ -2238,6 +2311,7 @@ def main():
     s.add_argument("--body-file")
     s.add_argument("--parent")
     s.add_argument("--type")
+    s.add_argument("--kind", choices=KINDS, help="default: the parent's kind for a subtask, else code")
     s.add_argument("--source-type")
     s.add_argument("--source-ref")
     s.add_argument("--start-stage", choices=STAGES)
@@ -2401,6 +2475,11 @@ def main():
     s.add_argument("id")
     s.add_argument("--brief", action="store_true", help="only what decides the next step, on one line")
     s.set_defaults(fn=cmd_show)
+
+    s = sub.add_parser("followups-create", help="create the follow-up tasks a close-out proposed, in the task source")
+    s.add_argument("id")
+    s.add_argument("--only", help="comma-separated follow-up ids (default: all proposed)")
+    s.set_defaults(fn=cmd_followups_create)
 
     s = sub.add_parser("brief", help="an agent's inputs: task dir, worktree, loop, test command, latest answer")
     s.add_argument("id")

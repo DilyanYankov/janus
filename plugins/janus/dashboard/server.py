@@ -33,16 +33,19 @@ HERE = pathlib.Path(__file__).resolve().parent
 HOME = pathlib.Path(os.environ.get("ADLC_HOME", "~/.adlc")).expanduser()
 ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "walkthrough.md", "test-report.md",
              "review.md", "pr.md", "closeout.md", "changes.diff", "analysis-explained.md", "plan-explained.md",
-             "review-explained.md", "pr-explained.md", "human-steps.md"}
+             "review-explained.md", "pr-explained.md", "human-steps.md", "findings.md"}
 TASK_ID = re.compile(r"^T-\d+$")
 ADLC = HERE.parent / "scripts" / "adlc.py"
 PR_CHECK_S = 120
 TOKEN = secrets.token_urlsafe(24)  # new on every start; only pages this server served know it
 DASHBOARD_DECISIONS = {"approve", "revise", "abort", "explain"}
 # pipeline order and the label each artifact gets in the viewer
-DOC_ORDER = ["task.md", "analysis.md", "analysis-explained.md", "plan.md", "plan-explained.md", "impl-report.md", "walkthrough.md",
+# "document" is a doc task's document, read from its worktree (state.json names it)
+DOC_ORDER = ["task.md", "analysis.md", "analysis-explained.md", "plan.md", "plan-explained.md", "document", "findings.md",
+             "impl-report.md", "walkthrough.md",
              "human-steps.md", "changes.diff", "test-report.md", "review.md", "review-explained.md", "pr.md", "pr-explained.md", "closeout.md"]
 DOC_LABELS = {"task.md": "Task", "analysis.md": "Analysis", "analysis-explained.md": "Analysis, simply", "plan.md": "Plan", "plan-explained.md": "Plan, simply",
+              "document": "Document", "findings.md": "Findings",
               "impl-report.md": "Implementation", "walkthrough.md": "Walkthrough", "human-steps.md": "Your steps", "changes.diff": "Changes", "test-report.md": "Tests",
               "review.md": "Review", "review-explained.md": "Review, simply", "pr.md": "Pull request",
               "pr-explained.md": "Pull request, simply",
@@ -156,6 +159,16 @@ def fingerprint():
     return hash(tuple(sig))
 
 
+def task_document(st):
+    """A doc task's document in its worktree, or None: only a .md file that stays inside the worktree."""
+    wt, rel = st.get("worktree"), st.get("document")
+    if not wt or not rel or not str(rel).lower().endswith(".md"):
+        return None
+    base = pathlib.Path(wt).resolve()
+    f = (base / rel).resolve()
+    return f if base in f.parents else None
+
+
 def state():
     projects = []
     for p in registry():
@@ -172,9 +185,10 @@ def state():
                         continue  # mid-write; next poll picks it up
                     docs = []
                     for a in DOC_ORDER:
-                        f = d / a
-                        if f.exists():
-                            summary, tone = doc_summary(a, f.read_text(errors="replace", encoding="utf-8"))
+                        f = task_document(st) if a == "document" else d / a
+                        if f and f.exists():
+                            summary, tone = (st["document"], "neutral") if a == "document" \
+                                else doc_summary(a, f.read_text(errors="replace", encoding="utf-8"))
                             docs.append({"name": a, "label": DOC_LABELS[a], "summary": summary, "tone": tone,
                                          "mtime": f.stat().st_mtime})
                     st["artifacts"] = [x["name"] for x in docs]
@@ -264,10 +278,15 @@ class Handler(BaseHTTPRequestHandler):
             q = {k: v[0] for k, v in parse_qs(u.query).items()}
             known = {p["path"] for p in registry()}
             if q.get("project") not in known or not TASK_ID.match(q.get("id", "")) \
-                    or q.get("name") not in ARTIFACTS:
+                    or q.get("name") not in ARTIFACTS | {"document"}:
                 return self.send(404, "not found", "text/plain")
             f = pathlib.Path(q["project"]) / ".adlc" / "tasks" / q["id"] / q["name"]
-            if not f.exists():
+            if q["name"] == "document":
+                try:
+                    f = task_document(json.loads((f.parent / "state.json").read_text(encoding="utf-8")))
+                except (OSError, ValueError):
+                    f = None
+            if not f or not f.exists():
                 return self.send(404, "not found", "text/plain")
             return self.send(200, f.read_text(encoding="utf-8"), "text/plain; charset=utf-8")
         self.send(404, "not found", "text/plain")
