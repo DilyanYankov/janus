@@ -37,6 +37,13 @@ $("#theme").addEventListener("click", () => {
 syncThemeButton();
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const key = (t) => t.project_path + "|" + t.id;
+// What people call a task where it came from: "#105" for a GitHub issue, the key for a Jira issue
+const labelOf = (t) => !t?.source?.ref ? "" : t.source.type === "github" && /^\d+$/.test(t.source.ref) ? "#" + t.source.ref
+  : t.source.type === "jira" ? String(t.source.ref) : "";
+const nameOfTask = (t) => labelOf(t) || t.id;                                       // short: toasts, buttons
+const fullName = (t) => labelOf(t) ? `${labelOf(t)} · ${t.id}` : t.id;              // with its T-number: titles
+const taskById = (t, id) => DATA.projects.flatMap(p => p.tasks).find(x => x.project_path === t.project_path && x.id === id);
+const nameOfId = (t, id) => { const x = taskById(t, id); return x ? nameOfTask(x) : id; };  // a parent, child or held-on task
 
 function dur(s) {
   s = Math.max(0, Math.round(s));

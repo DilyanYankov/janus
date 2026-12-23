@@ -376,6 +376,56 @@ def next_id(root):
     return f"T-{(max(nums) + 1 if nums else 1):03d}"
 
 
+def source_label(src):
+    """What people call the task where it came from: "#105" for a GitHub issue, the key for a Jira issue,
+    None for an inbox file, a manual task or an unpublished subtask (those go by their T-number)."""
+    ref = str(src.get("ref") or "")
+    if src.get("type") == "github" and ref.isdigit():
+        return f"#{ref}"
+    if src.get("type") == "jira" and ref:
+        return ref
+    return None
+
+
+def task_name(st):
+    """The task as a person reads it: "#105 (T-058)", or the T-number alone when it has no source ID."""
+    return f"{st['label']} ({st['id']})" if st.get("label") else st["id"]
+
+
+def _source_holders(root, src_type, ref):
+    """Ids of the tasks whose source is this issue, read from their state.json (cheap: no re-derive)."""
+    out = []
+    for f in sorted((adlc_dir(root) / "tasks").glob("T-*/state.json")):
+        try:
+            src = json.loads(f.read_text(encoding="utf-8")).get("source") or {}
+        except (OSError, ValueError):
+            continue
+        r = str(src.get("ref") or "")
+        if src.get("type") == src_type and (r.upper() == ref.upper()):
+            out.append(f.parent.name)
+    return out
+
+
+def resolve_id(root, given):
+    """A task named by its T-number, its GitHub issue number (105 or #105) or its Jira key (PROJ-12).
+    The T-number wins when both exist; an issue held by two tasks must be named by T-number."""
+    s = str(given).strip()
+    if re.fullmatch(r"[Tt]-\d+", s) and (adlc_dir(root) / "tasks" / s.upper()).exists():
+        return s.upper()
+    if (adlc_dir(root) / "tasks" / s).exists():
+        return s
+    n = s[1:] if s.startswith("#") else s
+    if n.isdigit():
+        hits = _source_holders(root, "github", n)
+    elif re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*-\d+", n):
+        hits = _source_holders(root, "jira", n)
+    else:
+        return s
+    if len(hits) > 1:
+        die(f"{s} is the source of {', '.join(hits)}: name the task by its T-number")
+    return hits[0] if hits else s
+
+
 def append_event(root, tid, ev):
     ev = {"t": now(), **ev}
     d = adlc_dir(root) / "tasks" / tid
@@ -587,6 +637,7 @@ def derive(root, tid):
             bs["usd"] += ev.get("usd", 0)
         tok["new"] = _new(tok)
         st["tokens"] = tok
+    st["label"] = source_label(st["source"])
     return st
 
 
@@ -1505,7 +1556,12 @@ def _ensure_worktree(root, tid):
     has_remote = git("rev-parse", "--verify", "--quiet", f"origin/{base}", cwd=root, check=False)
     start = f"origin/{base}" if has_remote else base
     key = st["source"].get("ref") if st["source"].get("type") == "jira" else None
-    # a Jira key in the branch name links the branch, its commits and its PR to the issue
+    # a Jira key in the branch name links the branch, its commits and its PR to the issue;
+    # a GitHub issue number names the branch so people find it by the number they know
+    src = st["source"]
+    if not key and src.get("type") == "github" and str(src.get("ref") or "").isdigit() \
+            and _source_holders(root, "github", str(src["ref"])) in ([], [tid]):
+        key = str(src["ref"])
     branch = f"{cfg['branch_prefix']}{key or tid.lower()}-{slugify(st['title'])}"
     wt_root = pathlib.Path(cfg["worktree_root"]).expanduser() if cfg["worktree_root"] else HOME / "worktrees"
     wt = wt_root / root.name / tid
@@ -2168,7 +2224,7 @@ def cmd_rebuild(a):
     print(f"rebuilt {len(ids)} task{'s' if len(ids) != 1 else ''}")
 
 
-BRIEF_KEYS = ("id", "title", "kind", "document", "stage", "status", "gate", "hold", "pending_decision", "parent", "children",
+BRIEF_KEYS = ("id", "label", "title", "kind", "document", "stage", "status", "gate", "hold", "pending_decision", "parent", "children",
               "worktree", "branch", "base_sha", "pr_url", "impl_loops", "test_failures")
 
 
@@ -2193,7 +2249,7 @@ def cmd_brief(a):
     st = derive(root, a.id)
     cfg = load_config(root)
     review_rounds = st["stages"]["review"]["visits"]
-    lines = [f"{st['id']} · {st['title']} · {st['kind']} task · stage {st['stage']} (implementation loops {st['impl_loops']}, "
+    lines = [f"{task_name(st)} · {st['title']} · {st['kind']} task · stage {st['stage']} (implementation loops {st['impl_loops']}, "
              f"test failures {st['test_failures']}, review rounds {review_rounds})",
              f"project: {root}",
              f"task dir: {d} (files: {', '.join(sorted(f.name for f in d.iterdir() if f.is_file() and not f.name.startswith('.') and f.name not in ('events.jsonl', 'state.json')))})"]
@@ -2237,7 +2293,7 @@ def cmd_gates(a):
         if st["status"] != "awaiting-human" or not g:
             continue
         opened = g.get("opened") or st["since"] or st["updated_at"]
-        rows.append({"id": tid, "title": st["title"], "stage": g["stage"], "gate": g["kind"],
+        rows.append({"id": tid, "label": st["label"], "title": st["title"], "stage": g["stage"], "gate": g["kind"],
                      "question": g["question"], "artifact": g.get("artifact"), "opened": opened,
                      "waiting_s": int((now - parse_t(opened)).total_seconds())})
     rows.sort(key=lambda r: r["opened"])
@@ -2248,7 +2304,8 @@ def cmd_gates(a):
         print("no open gates")
         return
     for n, r in enumerate(rows):
-        print(f"{'next' if n == 0 else '    '}  {r['id']:<6} {r['stage']:<9} {r['gate']:<10} "
+        name = f"{r['label']} {r['id']}" if r["label"] else r["id"]
+        print(f"{'next' if n == 0 else '    '}  {name:<12} {r['stage']:<9} {r['gate']:<10} "
               f"waiting {_fmt_secs(r['waiting_s']):>6}  {r['question']}")
 
 
@@ -2273,7 +2330,8 @@ def cmd_list(a):
         if st["mode"] and st["since"]:  # include the still-open interval
             live = (dt.datetime.now(dt.timezone.utc) - parse_t(st["since"])).total_seconds()
             work, wait = (work + live, wait) if st["mode"] == "work" else (work, wait + live)
-        print(f"{st['project']:<16} {st['id']:<6} {st['stage'] or '-':<10} {st['status']:<15} "
+        name = f"{st['label']} {st['id']}" if st["label"] else st["id"]
+        print(f"{st['project']:<16} {name:<12} {st['stage'] or '-':<10} {st['status']:<15} "
               f"work {_fmt_secs(work):>6}  wait {_fmt_secs(wait):>6}  loops {st['impl_loops']}  "
               f"{st['title'][:50]}")
 
@@ -2492,7 +2550,25 @@ def main():
     s.set_defaults(fn=cmd_list)
 
     a = p.parse_args()
+    _resolve_ids(a)
     a.fn(a)
+
+
+ID_ARGS = ("id", "parent", "on")  # arguments that name one task; "ids" names several
+
+
+def _resolve_ids(a):
+    """Let every command take a task by its issue number or Jira key as well as its T-number."""
+    named = [k for k in ID_ARGS if isinstance(getattr(a, k, None), str)] + (["ids"] if getattr(a, "ids", None) else [])
+    if not named:
+        return
+    try:
+        root = project_root(a.project)
+    except SystemExit:
+        return  # no project here: the command reports that itself
+    for k in named:
+        v = getattr(a, k)
+        setattr(a, k, [resolve_id(root, x) for x in v] if k == "ids" else resolve_id(root, v))
 
 
 if __name__ == "__main__":

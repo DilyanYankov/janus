@@ -39,7 +39,9 @@ In the repo you want to work on:
 1. Run `/janus:run`. On first use it asks where tasks come from: a local inbox folder (`.adlc/inbox/`, one `.md` file per task), the repo's GitHub issues, or Jira Cloud. It then shows a menu of open and in-flight tasks, each with a description and a preview.
 2. Run `/janus:dashboard` to open the live dashboard at http://localhost:4777.
 
-To resume a task, in any session, run `/janus:run T-002`. Each task gets its own branch and git worktree, so several can run in parallel:
+**Task names.** A task from a GitHub issue or a Jira issue goes by that ID, `#105` or `PROJ-12`, in the dashboard, the session's questions and its branch name (`adlc/105-…`). Janus also gives every task a number of its own, `T-058`, which names its folder and is the only name of a task with no source ID (an inbox file, a manual task, a subtask not yet published). Commands take either: `/janus:run 105`, `adlc.py show PROJ-12`.
+
+To resume a task, in any session, run `/janus:run T-002` (or `/janus:run 105`). Each task gets its own branch and git worktree, so several can run in parallel:
 
 - **In one session:** `/janus:run T-002 T-003`, or say "also run T-004" mid-session. Agents for every task keep working while you answer. Gates queue up, longest wait first, and each question says how many more are waiting (`Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)`). `adlc.py gates` prints the queue.
 - **In separate sessions:** one task per session, each asking its own gates.

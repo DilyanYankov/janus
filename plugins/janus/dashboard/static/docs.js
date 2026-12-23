@@ -232,7 +232,7 @@ async function openArtifact(projectPath, id, name, keepScroll = false) {
   const body = !r.ok ? `<p class="muted">This document is not available.</p>`
     : name.endsWith(".diff") ? renderDiff(text, headings) : renderMarkdown(text, headings);
   const doc = (t.docs || []).find(d => d.name === name);
-  $("#docs-title").innerHTML = `<span class="muted">${esc(t.project)} · ${esc(t.id)}</span> ${esc(t.title)}`
+  $("#docs-title").innerHTML = `<span class="muted">${esc(t.project)} · ${esc(fullName(t))}</span> ${esc(t.title)}`
     + (t.gist ? ` <span class="muted gist-inline">· ${esc(t.gist)}</span>` : "");
   $("#docs-title").title = t.gist ? `${t.title}: ${t.gist}` : t.title;
   $("#docs-nav").innerHTML = docNav(t, name, headings);

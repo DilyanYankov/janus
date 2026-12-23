@@ -50,10 +50,10 @@ function gateBar(t) {
   const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard", n = (g.followups || []).length;
   const busy = barSending.has(gateSig(t)) ? "disabled" : "";
   return `<div class="gate-bar"><div class="gq">${g.kind === "your-turn" ? "Your turn: " : ""}${esc(g.question || "Waiting on you")}
-      <small>${esc(t.id)} · ${esc(nameOf(t, g.stage) || g.stage)} (${esc(gateKind(g.kind))})${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
+      <small>${esc(nameOfTask(t))} · ${esc(nameOf(t, g.stage) || g.stage)} (${esc(gateKind(g.kind))})${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
     ${GATE_ACTIONS[kind].map(([d, label, cls]) => {
       const armed = d === "abort" && isArmed(t);
-      return actionButton(t, d, armed ? `Abort ${esc(t.id)}: click again` : label, cls + (armed ? " armed" : ""),
+      return actionButton(t, d, armed ? `Abort ${esc(nameOfTask(t))}: click again` : label, cls + (armed ? " armed" : ""),
         `data-gate-act="${d}" data-k="${esc(key(t))}" ${busy}`);
     }).join("")}</div>`;
 }
@@ -77,7 +77,7 @@ async function barAct(t, act) {
       : act === "abort" ? "aborted." : ANSWERED[t.gate.kind]?.[act] || (t.gate.kind === "hard" ? "approved." : "continuing.")) , true);
     await poll();
   } catch (err) {
-    if (!err.message.startsWith("Not done yet:")) toast(`${t.id}: ${err.message}`, false);
+    if (!err.message.startsWith("Not done yet:")) toast(`${nameOfTask(t)}: ${err.message}`, false);
     else {  // a failed check: its output stays in view in the dialog, where Done can be tried again
       openDecide(t, act);
       const out = $("#decide-result");
@@ -158,7 +158,7 @@ function openDecide(t, focus) {
     const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard";
     const stage = nameOf(t, g.stage) || g.stage;
     $("#decide-form").innerHTML = `
-      <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(stage)} (${esc(gateKind(g.kind))}) · ${esc(t.title)}</div>
+      <div class="who">${esc(t.project)} · ${esc(fullName(t))} · ${esc(stage)} (${esc(gateKind(g.kind))}) · ${esc(t.title)}</div>
       ${t.gist ? `<div class="gist-block">${esc(t.gist)}</div>` : ""}
       <div class="ques">${esc(g.question || "Decide this gate")}</div>
       ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
