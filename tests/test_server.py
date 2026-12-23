@@ -82,6 +82,24 @@ class Server(JanusTest):
         self.assertNotIn("__JANUS_TOKEN__", self.request("GET", "/")[1])
         self.assertGreater(len(self.token), 20)
 
+    def test_the_page_loads_its_own_scripts_and_styles_only(self):
+        page = self.request("GET", "/")[1]
+        names = re.findall(r'(?:src|href)="/static/([^"]+)"', page)
+        self.assertEqual(names, ["dashboard.css", "core.js", "render.js", "docs.js", "decide.js", "live.js"])
+        for n in names:
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+            c.request("GET", "/static/" + n, headers={"Host": f"localhost:{self.port}"})
+            r = c.getresponse()
+            body = r.read()
+            c.close()
+            self.assertEqual(r.status, 200, n)
+            self.assertIn("text/css" if n.endswith(".css") else "text/javascript", r.getheader("Content-Type"))
+            self.assertGreater(len(body), 100)
+        for bad in ("/static/nope.js", "/static/../server.py", "/static/%2e%2e/server.py", "/static/core.py",
+                    "/static/sub/core.js", "/static/index.html"):
+            self.assertEqual(self.request("GET", bad)[0], 404, bad)
+        self.assertEqual(self.request("GET", "/static/core.js", host="evil.example:80")[0], 403)
+
     def test_state_lists_projects_and_tasks(self):
         tid = self.new_task("Visible")
         projects = json.loads(self.request("GET", "/api/state")[1])["projects"]
