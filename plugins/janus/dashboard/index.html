@@ -758,8 +758,9 @@ function taskRow(t) {
 function sessionNote(p) {
   const k = p.session_tokens;
   if (!k) return "";
-  const tip = costTip(p.currency || DEFAULT_CURRENCY, `The sessions that ran /janus:run here (${k.sessions}). They serve every task at once, so they are not counted on any one task. ` + tokenTip(k));
-  return `<span class="h2-note muted" title="${esc(tip)}">Sessions: ${money(k.usd, p.currency || DEFAULT_CURRENCY, k.unpriced)} · ${tok(k.new)} new tokens · ${tok(k.cache_read)} cached</span>`;
+  const calls = k.calls ? ` Model calls: ${k.calls}, each reading ${tok(k.avg_context)} tokens of context on average: the session's cost grows with both.` : "";
+  const tip = costTip(p.currency || DEFAULT_CURRENCY, `The sessions that ran /janus:run here (${k.sessions}). They serve every task at once, so they are not counted on any one task. ` + tokenTip(k) + calls);
+  return `<span class="h2-note muted" title="${esc(tip)}">Sessions: ${money(k.usd, p.currency || DEFAULT_CURRENCY, k.unpriced)} · ${tok(k.new)} new tokens · ${tok(k.cache_read)} cached${k.calls ? ` · ${k.calls} calls` : ""}</span>`;
 }
 
 function visibleTasks() {
