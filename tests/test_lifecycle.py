@@ -24,7 +24,7 @@ class Setup(JanusTest):
 
     def test_each_agent_has_a_model_setting(self):
         models = self.ok("config").json()["models"]
-        self.assertEqual(models["tester"], "sonnet")
+        self.assertEqual((models["tester"], models["implementer"]), ("sonnet", "sonnet"))
         self.assertEqual(models["planner"], "", "empty: the session's own model")
         self.ok("config-set", "models.planner", "opus")
         self.ok("config-set", "models.tester", "inherit")

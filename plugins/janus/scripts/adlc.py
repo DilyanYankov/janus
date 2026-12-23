@@ -59,7 +59,7 @@ DEFAULT_CONFIG = {
     "currency": {"code": "EUR", "per_usd": 0.934, "as_of": "ECB reference rate, 2026-12-21"},
     # the model each agent runs on: an alias the Agent tool takes, or "" for the session's own model
     "models": {
-        "analyst": "", "planner": "", "implementer": "", "author": "", "reviewer": "",
+        "analyst": "", "planner": "", "implementer": "sonnet", "author": "", "reviewer": "",
         "tester": "sonnet", "explainer": "sonnet", "writer": "sonnet",
     },
     # Explain simpler at hard gates: ask (when the human chooses it) | auto (written as soon as the gate opens)

@@ -143,7 +143,7 @@ Edit `.adlc/config.json`, or run `python3 plugins/janus/scripts/adlc.py config-s
 | `worktree_root` | `~/.adlc/worktrees` | |
 | `gates.<stage>` | see the diagram | `hard`, `light`, `summary` or `escalate` |
 | `explain` | `ask` at `analysis`, `plan`, `review` and `pr` | `auto` writes the simpler explanation as soon as that gate opens, for example `adlc.py config-set explain.analysis auto`; `ask` writes it only when you choose Explain simpler |
-| `models` | `tester`, `explainer`, `writer`: `sonnet`; the rest: the session's model | The model each agent runs on: `opus`, `sonnet`, `haiku` or `fable`, or `inherit` for the session's model, for example `adlc.py config-set models.reviewer sonnet`. Each task's **Cost per agent** shows what each agent cost and the model it ran on |
+| `models` | `implementer`, `tester`, `explainer`, `writer`: `sonnet`; the rest: the session's model | The model each agent runs on: `opus`, `sonnet`, `haiku` or `fable`, or `inherit` for the session's model, for example `adlc.py config-set models.reviewer sonnet`. Each task's **Cost per agent** shows what each agent cost and the model it ran on |
 | `gate_answers` | `terminal` | `dashboard`: the session never asks gates and waits for dashboard answers |
 | `currency` | `EUR`, 0.934 per USD | The currency costs are shown in and its rate per USD, for example `adlc.py config-set currency.per_usd 0.95` |
 
