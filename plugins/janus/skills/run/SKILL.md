@@ -20,6 +20,7 @@ Your own turns are bookkeeping, so that answering one task's gate never holds up
 | Work | Who |
 |---|---|
 | analysis, plan, code, tests, review | `janus:analyst`, `janus:planner`, `janus:implementer`, `janus:tester`, `janus:reviewer` |
+| a doc or research task's document or findings | `janus:author` |
 | Explain simpler | `janus:explainer` |
 | the PR draft and commit message, the close-out | `janus:writer` |
 | the change walkthrough | `ADLC walkthrough` |
@@ -129,13 +130,23 @@ One session can drive several tasks: those named when it started, and any the hu
 
 Present one task at a time: before each gate, show that task's id and title with its artifact, so answers never mix tasks. Revise and abort affect only that task. Pausing pauses only the tasks the human names; "pause everything" pauses each of them. A task on hold leaves the queue until the human resumes it (**On hold**). When every task is done, aborted, paused, on hold or waiting for its merge, give a one-line summary per task and end; with tasks on hold or waiting for a merge, keep a background `ADLC wait` running first, so that resuming one from the dashboard, or a merge, wakes the session.
 
+## Doc and research tasks
+
+A task's **kind** says what it delivers: `code` (the default), `doc` (a document committed to the repo: an ADR, a high-level design, a guide) or `research` (findings and a recommendation; nothing is merged). The analyst proposes it, and approving the analysis approves it; a split's subtasks take their parent's kind. Doc and research tasks run the same stages with the same gates, but three of them do other work, and the dashboard names them so:
+
+- **Plan → Outline.** `janus:planner` writes an outline in `plan.md`: purpose, sections, sources, the options compared, what Check verifies, and for research a prototype only when reading cannot settle a question. An ADR's decision is the plan's D1, so the human decides it at this gate. There is no test command.
+- **Implement → Draft.** `ADLC stage <id> implement`, then spawn `janus:author`, not the implementer. It writes the document in the worktree and records its path (`document`), or writes `findings.md` in the task dir. There is no walkthrough: show the author's report and link the document or findings. `ESCALATE:` and `YOUR-TURN:` work as for code.
+- **Test → Check.** `janus:tester` fact-checks it: paths, claims about the code, links, the template. Record `ADLC test <id> pass|fail`; a failure goes back to Draft with `test-report.md`, within the same loop limits as code.
+- **Review** runs as for code, with the reviewer's checklist for documents; findings to fix go back to Draft.
+- **PR**: a doc task's PR carries the document, as for code. A research task has none: after the review gate, go straight to Close-out (`ADLC stage <id> closeout`); its findings reach the issue with the close-out comment.
+
 ## Stages
 
 ### 1. Intake: gate `light`
 After import, present `task.md` (title, a digest of its body in a few lines, source). Gate: is this the task, and was it captured correctly? How each source behaves, including what it writes back, is in [intake-sources.md](intake-sources.md).
 
 ### 2. Analysis: gate `hard`
-`ADLC stage <id> analysis`, then spawn `janus:analyst`. Its report gives the type, size, acceptance criteria, open questions and any proposed split. Then `ADLC set <id> type <type>`.
+`ADLC stage <id> analysis`, then spawn `janus:analyst`. Its report gives the kind, type, size, acceptance criteria, open questions and any proposed split. Then `ADLC set <id> type <type>`, and for a `doc` or `research` kind `ADLC set <id> kind <kind>` (see **Doc and research tasks**).
 A proposed split does not change the gate's options: approving the analysis approves the split, and the human who wants it as one task says so through Revise.
 If the human approves a **split**: the analyst wrote each subtask's spec to `split-S<n>.md` in the task dir, its title on the first line (`# <title>`). For each, run `ADLC create --title "<title>" --body-file <task dir>/split-S<n>.md --parent <id> --type <type> --start-stage plan`, in S-number order: a subtask's place among its parent's children is its S-number, which `ADLC family <id>` lists. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask, for a Jira task a sub-task or child issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
 
@@ -143,7 +154,7 @@ If the human approves a **split**: the analyst wrote each subtask's spec to `spl
 `ADLC stage <id> plan`. It also creates the branch and isolated worktree the first time, and prints them as JSON (`branch`, `worktree`, `base_sha`); every later stage works there. Spawn `janus:planner`. Its report gives the approach, the number of changes and test cases, the test command and the decisions. Say that approving the plan approves **the test cases** that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
 
 ### 4. Implement: gate `summary`
-`ADLC stage <id> implement` (it also snapshots the worktree, which the walkthrough compares against), then spawn `janus:implementer` (`brief` points it at the plan, and when looping at `test-report.md` or the review findings the human chose).
+For a doc or research task, Draft replaces this stage (**Doc and research tasks**). `ADLC stage <id> implement` (it also snapshots the worktree, which the walkthrough compares against), then spawn `janus:implementer` (`brief` points it at the plan, and when looping at `test-report.md` or the review findings the human chose).
 
 Then `ADLC walkthrough <id>`. It writes this loop's **change walkthrough** to `walkthrough.md` (each changed file's What / Why / Approach / Risk entry beside its diff, then the deviations and the test result), refreshes `changes.diff`, and prints a digest: one line per file, the deviations and the tests. Show the digest as printed and link `walkthrough.md`; the dashboard shows it as **Walkthrough**. A file the digest flags as having no entry in `impl-report.md` is a question for the implementer on the next loop.
 
@@ -172,7 +183,7 @@ When the PR was created by hand (Bitbucket without a token), nothing can check i
   - Then Test as usual, and back to the PR stage: `ADLC stage <id> pr`, a **light** gate "Push the fix to <PR link>?" with the digest of what changed, then commit with a message saying what the fix is, push, and `ADLC set <id> pr_url <the same url>`, which returns the task to waiting for the merge. A closed PR is not reopened by you: ask the human.
 
 ### 8. Close-out: gate `light`
-`ADLC stage <id> closeout`, then spawn `janus:writer` with job `closeout`. It writes `closeout.md`: a summary paragraph, the metrics, and **lessons** (what caused each loop or revision, and what would have prevented it). The lessons later tasks need went into `AGENTS.md` with the task's PR, where the analyst, planner and reviewer of later tasks read them. Gate it with the writer's report: for a GitHub or Jira task, the gate also approves posting the summary and metrics as a comment on the issue. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
+`ADLC stage <id> closeout`, then spawn `janus:writer` with job `closeout`. It writes `closeout.md`: a summary paragraph, the metrics, and **lessons** (what caused each loop or revision, and what would have prevented it). The lessons later tasks need went into `AGENTS.md` with the task's PR, where the analyst, planner and reviewer of later tasks read them. Gate it with the writer's report: for a GitHub or Jira task, the gate also approves posting the summary and metrics as a comment on the issue. When the writer proposed **follow-up tasks** (`follow-up-tasks.json`, usual after research or a design), add `--followups <task dir>/closeout-followups.json` to the gate; after Continue, `ADLC followups-create <id>` for All, `--only N1,N3` when the human named some, nothing for None, and list the links it prints. Then `ADLC set <id> summary "<one line>"`, `ADLC source-close <id> --body-file <closeout.md>` and `ADLC status <id> done`. Offer to remove the worktree (`git worktree remove <path>`), recommending to keep it until the PR merges.
 
 ## Pause
 

@@ -99,6 +99,28 @@ class Server(JanusTest):
                     f"/api/artifact?project={self.project}&id=../x&name=plan.md"):
             self.assertEqual(self.request("GET", bad)[0], 404, bad)
 
+    def test_a_doc_tasks_document_is_read_from_its_worktree_only(self):
+        tid = self.new_task("Record the cache decision")
+        wt = self.project.parent / "wt"
+        (wt / "docs").mkdir(parents=True)
+        (wt / "docs" / "adr.md").write_text("# ADR 7\n", encoding="utf-8")
+        (self.project.parent / "secret.md").write_text("no\n", encoding="utf-8")
+        self.ok("set", tid, "worktree", str(wt))
+        self.ok("set", tid, "kind", "doc")
+        self.ok("set", tid, "document", "docs/adr.md")
+        self.write(tid, "findings.md", "# Findings\n")
+        q = f"/api/artifact?project={self.project}&id={tid}&name="
+        self.assertEqual(self.request("GET", q + "document"), (200, "# ADR 7\n"))
+        task = next(t for p in json.loads(self.request("GET", "/api/state")[1])["projects"]
+                    if p["path"] == str(self.project) for t in p["tasks"])
+        docs = {d["name"]: (d["label"], d["summary"]) for d in task["docs"]}
+        self.assertEqual(docs["document"], ("Document", "docs/adr.md"))
+        self.assertEqual(docs["findings.md"][0], "Findings")
+        if hasattr(os, "symlink") and sys.platform != "win32":  # a link out of the worktree is not followed
+            os.symlink(self.project.parent / "secret.md", wt / "docs" / "out.md")
+            self.ok("set", tid, "document", "docs/out.md")
+            self.assertEqual(self.request("GET", q + "document")[0], 404)
+
     def test_a_foreign_host_name_is_refused(self):
         self.assertEqual(self.request("GET", "/api/state", host="evil.example:80")[0], 403)
 

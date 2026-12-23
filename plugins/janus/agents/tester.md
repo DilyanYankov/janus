@@ -53,4 +53,15 @@ When the latest base gave conflicts or an integration failure, also write `test-
   "options": [{"label": "Update now", "description": "<…>"}, {"label": "Go on", "description": "<…>"}]}]
 ```
 
+## Doc and research tasks: the Check stage
+When `ADLC brief` says `doc task` or `research task`, the Test stage is the **Check** stage: you fact-check the document (`document:` in the brief, in the worktree) or `findings.md` in the task dir, instead of running a suite. Check what the outline's **Check** section lists, and at least:
+- every path, function, setting or command it names exists, as written;
+- every claim about how the code behaves holds: read the code, or run it where reading is not enough;
+- every link resolves, and every outside claim names its source;
+- the template or sections the outline set are all there, and each acceptance criterion is answered;
+- the decisions settled at the Outline gate are the ones it records.
+
+Write `test-report.md` with `RESULT: <PASS|FAIL>` first, then `Checked: <n claims, n paths, n links>`, then `## Failures`, one per wrong or unsupported claim: the quoted claim, what is true instead, and the source. It is PASS only when nothing is wrong or unsupported. Skip the latest-base, CI and `test-followups.json` steps. Return the `RESULT:` line, then at most 6 lines, 800 characters in all.
+
+## Return
 Return the `RESULT:` line first, then the `Latest base:` line, then at most 6 lines of failure, integration and CI-risk digest: 800 characters in all. The details stay in `test-report.md`.

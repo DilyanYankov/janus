@@ -187,6 +187,7 @@ dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
 .sub { color: var(--text-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 4px;
   padding: 0 5px; margin-right: 6px; font-weight: 500; }
+.chip.kind { color: var(--text-primary); border-color: var(--series-1); }
 .num { font-variant-numeric: tabular-nums; text-align: right; font-size: 13px; }
 .num small { display: block; color: var(--text-secondary); font-size: 11px; }
 .colhead { display: grid; gap: 16px; padding: 0 16px 6px; color: var(--text-secondary); font-size: 11px;
@@ -378,6 +379,11 @@ pre .hunk { color: var(--text-secondary); display: block; }
 const STAGES = ["intake","analysis","plan","implement","test","review","pr","closeout"];
 const SHORT  = ["In","An","Pl","Im","Te","Re","PR","Cl"];
 const NAMES  = ["Intake","Analysis","Plan","Implement","Test","Review","PR","Close-out"];
+// doc and research tasks run the same stages, doing other work in three of them
+const DOC_STAGES = { plan: ["Outline", "Ou"], implement: ["Draft", "Dr"], test: ["Check", "Ch"] };
+const KIND_LABEL = { doc: "document", research: "research" };
+const nameOf = (t, s) => (t && t.kind && t.kind !== "code" && DOC_STAGES[s]?.[0]) || NAMES[STAGES.indexOf(s)] || "";
+const shortOf = (t, i) => (t && t.kind && t.kind !== "code" && DOC_STAGES[STAGES[i]]?.[1]) || SHORT[i];
 const FINAL  = new Set(["done","split","aborted"]);
 const ROMAN  = ["I","II","III","IV","V","VI","VII","VIII"];
 let GATES = {};  // project path -> {stage: gate kind}
@@ -448,7 +454,7 @@ function explaining(t) {
   const ex = explainState(t);
   if (!ex || ex.ready) return null;
   const pd = t.pending_decision;
-  return { picked: !(pd && pd.decision === "explain"), what: NAMES[STAGES.indexOf(t.gate.stage)]?.toLowerCase() || "document" };
+  return { picked: !(pd && pd.decision === "explain"), what: nameOf(t, t.gate.stage).toLowerCase() || "document" };
 }
 
 // A task whose PR is open waits for the merge. It needs the human when the PR merged (close-out), or
@@ -520,13 +526,13 @@ function pipeline(t) {
     }
     return `<div class="${cls}" data-tip="stage" data-k="${esc(key(t))}" data-s="${s}"></div>`;
   }).join("");
-  const labels = SHORT.map((l, i) => `<span class="${i === cur && !FINAL.has(t.status) ? "on" : ""}">${l}</span>`).join("");
+  const labels = SHORT.map((l, i) => `<span class="${i === cur && !FINAL.has(t.status) ? "on" : ""}">${shortOf(t, i)}</span>`).join("");
   return `<div><div class="pipe">${segs}</div><div class="pipe-labels">${labels}</div></div>`;
 }
 
 // The agents' time only: the time a stage waits on the human is recorded (state.json) but not shown.
-function stageTimeChart(stages, id, caption) {
-  const rows = STAGES.map((s, i) => ({ s, name: NAMES[i], w: stages[s].work }));
+function stageTimeChart(stages, id, caption, t) {
+  const rows = STAGES.map((s, i) => ({ s, name: nameOf(t, s), w: stages[s].work }));
   const max = Math.max(1, ...rows.map(r => r.w));
   const legend = `<div class="legend"><span><i style="background:var(--series-1)"></i>Agent working</span>
     <button class="tbl" data-table="${esc(id)}">${tableView.has(id) ? "Chart" : "Table"}</button></div>`;
@@ -558,7 +564,7 @@ function detail(t) {
   return `<div class="detail">${gateBar(t)}${holdBar(t)}
     <div>
       <h3>Time per stage</h3>
-      ${stageTimeChart(st, key(t), `Time per stage for ${t.id}`)}
+      ${stageTimeChart(st, key(t), `Time per stage for ${t.id}`, t)}
       <h3>Documents</h3><div class="docs-strip">${arts}</div>
     </div>
     <div>
@@ -592,7 +598,7 @@ function holdInfo(t) {
   if (h.kind === "task") {
     const dep = DATA.projects.flatMap(p => p.tasks).find(x => x.project_path === t.project_path && x.id === h.on);
     const ready = !!dep && FINAL.has(dep.status);
-    const where = !dep ? h.on : ready ? `${h.on} is ${dep.status}` : `${h.on} (${NAMES[STAGES.indexOf(dep.stage)] || "not started"})`;
+    const where = !dep ? h.on : ready ? `${h.on} is ${dep.status}` : `${h.on} (${nameOf(dep, dep.stage) || "not started"})`;
     return { text: ready ? `${where}: ready to resume` : `Waiting on ${where}`, note: h.note, ready, needsYou: ready, h };
   }
   if (h.kind === "human-test") return { text: "Needs a human test", note: h.note, ready: false, needsYou: true, h };
@@ -619,7 +625,7 @@ function openHold(t) {
   const others = DATA.projects.flatMap(p => p.tasks)
     .filter(x => x.project_path === t.project_path && x.id !== t.id && !FINAL.has(x.status));
   $("#hold-form").innerHTML = `
-    <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(NAMES[STAGES.indexOf(t.stage)] || "")} · ${esc(t.title)}</div>
+    <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(nameOf(t, t.stage))} · ${esc(t.title)}</div>
     <div class="ques">Put ${esc(t.id)} on hold</div>
     <div class="hint" style="margin:0">No agent works on it and it asks you nothing until you resume it. ${t.status === "working"
       ? "The agent working on it now may finish, but nothing more starts." : t.status === "awaiting-human" ? "Its open gate waits, and opens again when you resume." : ""}</div>
@@ -667,7 +673,7 @@ async function resumeTask(t) {
 function statusSub(t, inStage) {
   if (FINAL.has(t.status)) return ago(t.finished_at);
   if (!t.stage) return "";
-  const stage = NAMES[STAGES.indexOf(t.stage)];
+  const stage = nameOf(t, t.stage);
   if (t.status === "paused") return `${stage} · ${esc(t.paused_reason || "paused")} ${ago(t.paused_at)}`;
   const h = holdInfo(t);
   if (h) return `${stage} · ${esc(h.text)}${h.note ? ": " + esc(h.note) : ""}`;
@@ -712,14 +718,14 @@ function tokensByStage(t) {
   if (!k) return "";
   const rows = [...STAGES, "other"].filter(s => k.by_stage[s]).map(s => {
     const b = k.by_stage[s];
-    return `<dt>${STAGES.includes(s) ? NAMES[STAGES.indexOf(s)] : "Other"}</dt>
+    return `<dt>${STAGES.includes(s) ? nameOf(t, s) : "Other"}</dt>
       <dd>${money(b.usd, cur)} · <span class="muted">${tok(b.new)} new · ${tok(b.cache_read)} cached · ${b.runs} run${b.runs === 1 ? "" : "s"}</span></dd>`;
   }).join("");
   return `<h3>Cost per stage</h3><dl class="facts">${rows}</dl>`;
 }
 
 // Each Janus agent's cost and the model it ran on (models.<agent> in the project config picks it).
-const AGENT_ORDER = ["analyst", "planner", "implementer", "tester", "reviewer", "explainer", "writer"];
+const AGENT_ORDER = ["analyst", "planner", "implementer", "author", "tester", "reviewer", "explainer", "writer"];
 function tokensByAgent(t) {
   const k = t.tokens, cur = currencyOf(t), by = k?.by_agent;
   if (!by || !Object.keys(by).length) return "";
@@ -745,7 +751,7 @@ function taskRow(t) {
   const isOpen = open.has(key(t));
   return `<div class="row" data-open="${esc(key(t))}" aria-expanded="${isOpen}">
       <span class="id">${esc(t.id)}</span>
-      <div style="min-width:0"><div class="title">${t.type ? `<span class="chip">${esc(t.type)}</span>` : ""}${esc(t.title)}</div>
+      <div style="min-width:0"><div class="title">${KIND_LABEL[t.kind] ? `<span class="chip kind">${KIND_LABEL[t.kind]}</span>` : ""}${t.type ? `<span class="chip">${esc(t.type)}</span>` : ""}${esc(t.title)}</div>
         <div class="sub">${esc(sub)}</div></div>
       ${pipeline(t)}
       <div>${statusLabel(t)}<div class="sub">${statusSub(t, inStage)}</div></div>
@@ -792,8 +798,10 @@ function render() {
   const weekAgo = Date.now() - 7 * 86400e3;
   const finished = all.filter(t => t.status === "done" && !(t.children || []).length);  // split parents carry no work of their own
   const doneWeek = finished.filter(t => Date.parse(t.finished_at) >= weekAgo);
-  const avgLoops = finished.length ? (finished.reduce((n, t) => n + t.impl_loops, 0) / finished.length).toFixed(1) : "–";
-  const cycles = finished.map(t => (Date.parse(t.finished_at) - Date.parse(t.created_at)) / 1000).sort((a, b) => a - b);
+  // loops and cycle time describe code work: documents and research would skew them
+  const code = finished.filter(t => (t.kind || "code") === "code");
+  const avgLoops = code.length ? (code.reduce((n, t) => n + t.impl_loops, 0) / code.length).toFixed(1) : "–";
+  const cycles = code.map(t => (Date.parse(t.finished_at) - Date.parse(t.created_at)) / 1000).sort((a, b) => a - b);
   const median = cycles.length ? dur(cycles[Math.floor(cycles.length / 2)]) : "–";
   // median cost per finished task, in the currency of the projects shown (if they share one)
   const priced = finished.filter(t => t.tokens);
@@ -807,8 +815,8 @@ function render() {
   const oldestWait = needs.length ? dur((Date.now() - Date.parse(needs[0].since)) / 1000) : "–";
   $("#kpis").innerHTML = `
     <div class="face back"><h3>◂ Looking back</h3><div class="tiles">
-      <div class="kpi"><div class="l">Median cycle time</div><div class="v">${median}</div></div>
-      <div class="kpi"><div class="l">Avg implementation loops</div><div class="v">${avgLoops}</div></div>
+      <div class="kpi" title="Code tasks only"><div class="l">Median cycle time</div><div class="v">${median}</div></div>
+      <div class="kpi" title="Code tasks only"><div class="l">Avg implementation loops</div><div class="v">${avgLoops}</div></div>
       <div class="kpi" title="${esc(costTip(priced.length ? currencyOf(priced[0]) : DEFAULT_CURRENCY, "Agent runs only; the sessions are shown per project."))}"><div class="l">Median cost per task</div><div class="v">${medianCost}</div></div>
       <div class="kpi"><div class="l">Done, last 7 days</div><div class="v">${doneWeek.length}</div></div>
     </div></div>
@@ -827,7 +835,7 @@ function render() {
     : `<h2>Needs you · the gates are open</h2><div class="card list needs">` + needs.map(t =>
     `<div class="row" data-open="${esc(key(t))}">
       <span class="badge warn" aria-label="${holdInfo(t) ? "Waiting on you to resume it" : "Needs your decision"}">!</span>
-      <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${NAMES[STAGES.indexOf(t.stage)] || ""} ${t.gate?.kind ? "(" + esc(gateKind(t.gate.kind)) + ")" : ""}</div></div>
+      <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${nameOf(t, t.stage)} ${t.gate?.kind ? "(" + esc(gateKind(t.gate.kind)) + ")" : ""}</div></div>
       <div class="q">${prInfo(t) ? esc(prInfo(t).ask)
         : holdInfo(t) ? `On hold: ${esc(holdInfo(t).text)}${holdInfo(t).note ? " · " + esc(holdInfo(t).note) : ""}`
         : explaining(t) ? `Simpler explanation asked; no session has picked it up. Run <code>/janus:run ${esc(t.id)}</code>`
@@ -848,11 +856,11 @@ function render() {
         <div class="colhead"><span>ID</span><span>Task</span><span>Pipeline</span><span>Status</span><span class="r">Loops</span><span class="r">Cost</span><span class="r">Agent time</span></div>
         <div class="card list">${p.tasks.map(taskRow).join("")}</div>`).join("");
 
-  if (finished.length) {
+  if (code.length) {
     const avg = {};
     for (const s of STAGES) avg[s] = {
-      work: finished.reduce((n, t) => n + t.stages[s].work, 0) / finished.length };
-    $("#agg").innerHTML = `<h2>Across finished tasks (${finished.length})</h2>
+      work: code.reduce((n, t) => n + t.stages[s].work, 0) / code.length };
+    $("#agg").innerHTML = `<h2>Across finished code tasks (${code.length})</h2>
       <div class="card" style="padding:16px; max-width:640px">
         <div class="muted" style="font-size:12px; margin-bottom:8px">Average time per stage</div>
         ${stageTimeChart(avg, "agg", "Average time per stage across finished tasks")}</div>`;
@@ -864,7 +872,7 @@ function explainingNote(inflight) {
   const xs = inflight.filter(t => explaining(t)?.picked);
   if (!xs.length) return "";
   return `<div class="explaining-note"><span class="dot" style="background:var(--series-1)"></span>Writing simpler explanations: ${
-    xs.map(t => `<button data-open-task="${esc(key(t))}">${esc(t.id)} ${esc(NAMES[STAGES.indexOf(t.gate.stage)] || "")}</button>`).join(" ")}
+    xs.map(t => `<button data-open-task="${esc(key(t))}">${esc(t.id)} ${esc(nameOf(t, t.gate.stage))}</button>`).join(" ")}
     <span class="muted">· each comes back here when it is written</span></div>`;
 }
 
@@ -903,7 +911,7 @@ document.addEventListener("mousemove", (e) => {
     const t = findTask(el.dataset.k); if (!t) return;
     const s = el.dataset.s, st = liveStages(t)[s], i = STAGES.indexOf(s);
     const gk = (GATES[t.project_path] || {})[s];
-    html = `<b>${ROMAN[i]} · ${NAMES[i]}${t.stages[s].inherited ? " (from parent)" : ""}</b>
+    html = `<b>${ROMAN[i]} · ${nameOf(t, s)}${t.stages[s].inherited ? " (from parent)" : ""}</b>
       ${gk === "hard" ? `<div class="k"><span>Gate after this stage</span><span>you decide</span></div>` : ""}
       <div class="k"><span>Agent working</span><span>${dur(st.work)}</span></div>
       <div class="k"><span>Visits</span><span>${st.visits}</span></div>
@@ -1149,7 +1157,7 @@ async function openArtifact(projectPath, id, name, keepScroll = false) {
   const doc = (t.docs || []).find(d => d.name === name);
   $("#docs-title").innerHTML = `<span class="muted">${esc(t.project)} · ${esc(t.id)}</span> ${esc(t.title)}`;
   $("#docs-nav").innerHTML = docNav(t, name, headings);
-  $("#docs-main").innerHTML = `<div class="doc-head"><h1>${esc(doc?.label || name)}</h1><span class="muted">${esc(name)}</span></div>
+  $("#docs-main").innerHTML = `<div class="doc-head"><h1>${esc(doc?.label || name)}</h1><span class="muted">${esc(name === "document" ? t.document || name : name)}</span></div>
     <div class="md-body ${name === "human-steps.md" ? "steps" : ""}">${body}</div>`;
   if (name === "human-steps.md") restoreSteps(t);
   $("#docs-main").scrollTop = keepScroll ? scroll : 0;
@@ -1265,7 +1273,7 @@ function gateBar(t) {
   const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard", n = (g.followups || []).length;
   const busy = barSending.has(gateSig(t)) ? "disabled" : "";
   return `<div class="gate-bar"><div class="gq">${g.kind === "your-turn" ? "Your turn: " : ""}${esc(g.question || "Waiting on you")}
-      <small>${esc(t.id)} · ${esc(NAMES[STAGES.indexOf(g.stage)] || g.stage)} (${esc(gateKind(g.kind))})${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
+      <small>${esc(t.id)} · ${esc(nameOf(t, g.stage) || g.stage)} (${esc(gateKind(g.kind))})${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
     ${GATE_ACTIONS[kind].map(([d, label, cls]) => {
       const armed = d === "abort" && isArmed(t);
       return actionButton(t, d, armed ? `Abort ${esc(t.id)}: click again` : label, cls + (armed ? " armed" : ""),
@@ -1372,7 +1380,7 @@ function openDecide(t, focus) {
   if (!same) {
     deciding = t;
     const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard";
-    const stage = NAMES[STAGES.indexOf(g.stage)] || g.stage;
+    const stage = nameOf(t, g.stage) || g.stage;
     $("#decide-form").innerHTML = `
       <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(stage)} (${esc(gateKind(g.kind))}) · ${esc(t.title)}</div>
       <div class="ques">${esc(g.question || "Decide this gate")}</div>

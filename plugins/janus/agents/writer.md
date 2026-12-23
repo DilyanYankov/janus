@@ -71,6 +71,8 @@ When the task source is GitHub, add `Closes #<n>` to the Summary. When it is Jir
 ### 4. The commit message
 Write `commit-msg.txt` in the task dir: a conventional subject line, a blank line, and a body summarizing the change. For a Jira task, the subject starts with the issue key (`ABC-123 fix(parser): …`).
 
+For a **doc task**, the PR carries the document: **Summary** says what it decides or describes and for whom, **Changes** names the document and any index or link updated, and **Test cases** becomes **Checks**, the Check stage's result. Lessons work as for code.
+
 ### Return
 At most 10 lines and 1,000 characters: the PR title, the commit subject, the overview (files changed, insertions, deletions), the lessons added to `AGENTS.md` (or "no new lessons"), and anything a reviewer of the PR should look at closely.
 
@@ -94,7 +96,22 @@ Implementation loops <n> · test failures <n> · revisions <n> · review finding
 - <what caused each loop or revision, and what would have prevented it>
 ```
 
+A **research task** has no PR: the paragraph gives the question, the recommendation in one sentence and where the findings are (`findings.md`); the close-out is posted to the issue, so it must make sense there on its own.
+
+**Follow-up tasks.** A research task's recommendation, or a high-level design, usually leaves work to do. Propose it: add `## Follow-up tasks` to `closeout.md`, one line each (`N1. <title>: <why>`), and write `follow-up-tasks.json` in the task dir, each ready to become a task:
+
+```json
+[{"id": "N1", "title": "<task title>", "body": "<the task: goal, acceptance criteria, what this task settled that it builds on>"}]
+```
+and `closeout-followups.json`, which the close-out gate asks:
+
+```json
+[{"id": "create", "question": "Create the proposed follow-up tasks?", "recommended": 0, "multi": false,
+  "options": [{"label": "All", "description": "create N1…Nn in the task source"}, {"label": "None", "description": "only list them in closeout.md"}]}]
+```
+The human can also name some (`N1, N3`). Propose only work the findings or design call for, and none for a code task unless its review left real work out of scope.
+
 When there were no loops or revisions, say so in one line under Lessons. Mark each lesson that went into `AGENTS.md` with the PR (`in AGENTS.md`). A loop after the PR gate (a failed check, a conflict) came too late for this task's PR: write its lesson here, worded so a human can add it to `AGENTS.md`.
 
 ### Return
-At most 6 lines and 600 characters: the paragraph's first sentence, the headline metrics and the main lesson.
+At most 6 lines and 600 characters: the paragraph's first sentence, the headline metrics, the main lesson and the follow-up tasks proposed (count and ids).

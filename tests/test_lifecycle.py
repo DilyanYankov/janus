@@ -201,7 +201,7 @@ class Brief(JanusTest):
         self.ok("config-set", "test_command", "npm test")
         self.ok("stage", tid, "implement")
         out = self.ok("brief", tid).out
-        self.assertIn(f"{tid} · Greet the user · stage implement", out)
+        self.assertIn(f"{tid} · Greet the user · code task · stage implement", out)
         self.assertIn(f"task dir: {self.task_dir(tid)} (files: followups.json, plan.md, task.md)", out)
         self.assertIn("test command: npm test", out)
         self.assertIn('latest answer: approve at the plan gate, from the session · note: "keep it small" · D1: There', out)

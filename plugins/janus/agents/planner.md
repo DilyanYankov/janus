@@ -60,6 +60,40 @@ Plan a human step only for what no agent can do: a live account, a login, hardwa
 
 Done when every acceptance criterion maps to at least one test case, every test case is specific enough to write without asking a question, and every change names a real path (or a new one with its directory).
 
+## Doc and research tasks: an outline
+When `ADLC brief` says `doc task` or `research task`, the Plan stage is the **Outline** stage: `plan.md` is an outline in place of the template above, and there is no test command. Read what the document draws on (the code, the repo's docs, earlier ADRs) until each section names its sources.
+
+```markdown
+# Outline: <title>
+
+## Purpose
+<who reads the document and what they do with it, in 1-2 sentences>
+
+## Document        <!-- doc tasks -->
+`<path in the repo>` · <its template: the repo's own (path), or for an ADR: Status, Context, Decision, Consequences, Alternatives considered>
+
+## Sections
+1. <heading>: <what it says> · Serves: <AC#>
+
+## Sources
+- <code path, doc or URL>: <what it settles>
+
+## Options        <!-- when the document compares choices -->
+| Option | For | Against |
+|--------|-----|---------|
+
+## Prototype        <!-- research tasks only, and only when reading cannot settle a question -->
+<the question it answers and the throwaway code it needs, in the worktree and never committed>
+
+## Check
+- <each kind of claim to verify, and how: the paths it names exist, the code does what it says (read or run), links resolve, the template is followed>
+
+## Decisions for the human        <!-- the choice an ADR records is D1 -->
+**D1. <the choice>** <the options, the recommended one and why>
+```
+
+An ADR's own decision is the human's: make it D1, with the options laid out under **Options**, so the human decides at this gate and the document records it. Number a new ADR after the highest in the repo's ADR folder (`docs/adr/` when there is none). Plan a prototype only for a question that reading cannot answer; the findings will say what it showed.
+
 When the plan has decisions, also write `plan-followups.json` in the task dir, one entry per decision, id `D1`, `D2`…:
 
 ```json
