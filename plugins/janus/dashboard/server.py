@@ -199,11 +199,14 @@ def session_tokens(root):
         sessions = json.loads((root / ".adlc" / "usage.json").read_text(encoding="utf-8"))["sessions"]
     except (OSError, ValueError, KeyError):
         return None
-    tot = {"new": 0, "cache_read": 0, "usd": 0, "unpriced": 0, "sessions": len(sessions)}
+    tot = {"new": 0, "cache_read": 0, "usd": 0, "unpriced": 0, "calls": 0, "context": 0, "sessions": len(sessions)}
     for e in sessions.values():
         tot["new"] += e.get("input", 0) + e.get("cache_write", 0) + e.get("output", 0)
-        for k in ("cache_read", "usd", "unpriced"):
+        tot["context"] += e.get("input", 0) + e.get("cache_write", 0) + e.get("cache_read", 0)
+        for k in ("cache_read", "usd", "unpriced", "calls"):
             tot[k] += e.get(k, 0)
+    # what each model call read on average: a session's cost grows with calls x this
+    tot["avg_context"] = tot.pop("context") // tot["calls"] if tot["calls"] else 0
     return tot
 
 

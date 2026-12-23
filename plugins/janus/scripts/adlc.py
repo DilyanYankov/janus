@@ -719,8 +719,9 @@ def _scan_usage(path, offset=0, last=None, sidechain=True):
     One message can be logged several times in a row (once per content block); `last`, [message id,
     its counts], carries the latest one between calls so it is counted once.
     sidechain=False skips records of subagents, for a main session's log.
-    Returns (counts, with the models seen; new offset; last; time of the first prompt or reply read)."""
-    c = {k: 0 for k in SUM_KEYS}
+    Returns (counts, with the models seen and the number of model calls; new offset; last; time of the
+    first prompt or reply read)."""
+    c = {**{k: 0 for k in SUM_KEYS}, "calls": 0}
     first, models = None, set()
     with open(path, "rb") as f:
         f.seek(offset)
@@ -743,6 +744,8 @@ def _scan_usage(path, offset=0, last=None, sidechain=True):
             if last and last[0] == mid:  # the same message again: its latest counts replace the earlier ones
                 for k in SUM_KEYS:
                     c[k] -= last[1].get(k, 0)
+            else:
+                c["calls"] += 1
             for k in SUM_KEYS:
                 c[k] += cur[k]
             last = [mid, cur]
@@ -830,12 +833,13 @@ def _record_session(root, path, sid=None):
     with open(adlc_dir(root) / ".usage.lock", "w", encoding="utf-8") as lock:
         _lock(lock)
         data = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {"sessions": {}}
-        fresh = {**{k: 0 for k in SUM_KEYS}, "offset": 0, "last": None, "first": None}
+        fresh = {**{k: 0 for k in SUM_KEYS}, "calls": 0, "offset": 0, "last": None, "first": None}
         e = data["sessions"].get(sid) or fresh
-        if path.stat().st_size < e["offset"] or "usd" not in e:  # rewritten, or counted before costs: recount
+        # rewritten, or counted before costs or calls were: count it again from the start
+        if path.stat().st_size < e["offset"] or "usd" not in e or "calls" not in e:
             e = fresh
         c, e["offset"], e["last"], first = _scan_usage(path, e["offset"], e["last"], sidechain=False)
-        for k in SUM_KEYS:
+        for k in (*SUM_KEYS, "calls"):  # calls: model calls, each re-reading the session's context
             e[k] += c[k]
         e["usd"] = round(e["usd"], 6)
         e["first"] = e["first"] or first
@@ -1065,11 +1069,26 @@ def cmd_create(a):
 
 
 def cmd_stage(a):
+    """Enter a stage, with what the stage always needs first: Plan gets the task's branch and worktree,
+    Implement a snapshot of the worktree (the walkthrough shows what changed since). One call, not three."""
     root = project_root(a.project)
     task_dir(root, a.id)
-    _not_on_hold(root, a.id, "start a stage or an agent")
+    st = _not_on_hold(root, a.id, "start a stage or an agent")
+    extra = None
+    if a.stage == "plan" and _is_git(root):
+        extra = json.dumps(_ensure_worktree(root, a.id))
+    elif a.stage == "implement" and st["worktree"] and pathlib.Path(st["worktree"]).exists():
+        tree = _worktree_tree(st["worktree"])
+        append_event(root, a.id, {"ev": "set", "key": "snapshot_tree", "value": tree})
+        extra = f"snapshot {tree[:12]}"
     append_event(root, a.id, {"ev": "stage", "stage": a.stage})
     print(f"{a.id} -> {a.stage}")
+    if extra:
+        print(extra)
+
+
+def _is_git(root):
+    return git("rev-parse", "--is-inside-work-tree", cwd=root, check=False) == "true"
 
 
 def cmd_pause(a):
@@ -1134,7 +1153,12 @@ def cmd_await(a):
         # fingerprint what the human is shown, so approve can tell whether they edited it
         ev["artifact"], ev["artifact_sha"] = a.artifact, _hash(d / a.artifact)
     stage = derive(root, a.id)["stage"]
-    auto = a.gate == "hard" and load_config(root).get("explain", {}).get(stage) == "auto"
+    cfg = load_config(root)
+    # Answers given in the dashboard meanwhile, for any task: the session hears them here instead of
+    # checking with a `wait` of its own before each gate. With gate_answers: dashboard its running wait hears them.
+    picked = [] if cfg.get("gate_answers") == "dashboard" or getattr(a, "no_pickup", False) \
+        else _pick_up(root, _task_ids(root))
+    auto = a.gate == "hard" and cfg.get("explain", {}).get(stage) == "auto"
     if auto:
         ev["explain"] = "auto"
     append_event(root, a.id, ev)
@@ -1150,6 +1174,20 @@ def cmd_await(a):
         print("Ask the gate question alone, with exactly these options in this order: "
               "Approve | Explain simpler | Revise | Abort. Once Explain simpler has been chosen at this gate, "
               "ask again with Approve | Revise | Abort. Follow-ups come only after Approve.")
+    if picked:
+        print("Answered in the dashboard meanwhile, now picked up: act on these first, as in "
+              "Answers from the dashboard, then ask this gate:\n" + json.dumps(picked, indent=2))
+
+
+def _pick_up(root, ids):
+    """Dashboard answers no session has picked up yet, marked picked up."""
+    found = []
+    for tid in ids:
+        pd = derive(root, tid).get("pending_decision")
+        if pd:
+            append_event(root, tid, {"ev": "ack"})
+            found.append({"id": tid, **pd})
+    return found
 
 
 def cmd_your_turn(a):
@@ -1219,10 +1257,13 @@ def cmd_decide(a):
         gate = st["gate"]
         if st["status"] != "awaiting-human" or not gate:
             last = st["decisions"][-1] if st["decisions"] else None
-            follow = f"pick it up with `wait {a.id} --timeout 0`" if last and last.get("by") == "dashboard" \
-                else f"see `show {a.id}`"
+            follow = f"see `show {a.id}` and follow that answer."
+            if last and last.get("by") == "dashboard":
+                picked = [] if a.by == "dashboard" else _pick_up(root, [a.id])
+                follow = ("follow that answer, picked up now: " + json.dumps(picked[0]) if picked
+                          else "follow that answer (already picked up).")
             die(f"{a.id} has no open gate" + (f": it was already answered ({last['decision']}, from the "
-                f"{last.get('by', 'session')}); {follow} and follow that answer." if last else "."))
+                f"{last.get('by', 'session')}); {follow}" if last else "."))
         if a.expect_opened and gate.get("opened") != a.expect_opened:
             die(f"{a.id}'s gate changed since this answer was given; nothing recorded.")
         your_turn = gate.get("kind") == "your-turn"
@@ -1428,27 +1469,32 @@ def cmd_config_set(a):
 
 def cmd_worktree(a):
     root = project_root(a.project)
-    d = task_dir(root, a.id)
+    task_dir(root, a.id)
+    print(json.dumps(_ensure_worktree(root, a.id)))
+
+
+def _ensure_worktree(root, tid):
+    """The task's branch and worktree, created from the latest base branch the first time."""
+    d = task_dir(root, tid)
     cfg = load_config(root)
-    st = derive(root, a.id)
+    st = derive(root, tid)
     if st["worktree"] and pathlib.Path(st["worktree"]).exists():
-        print(json.dumps({"branch": st["branch"], "worktree": st["worktree"], "base_sha": st["base_sha"]}))
-        return
+        return {"branch": st["branch"], "worktree": st["worktree"], "base_sha": st["base_sha"], "task_dir": str(d)}
     base = cfg["base_branch"]
     git("fetch", "origin", base, cwd=root, check=False)
     has_remote = git("rev-parse", "--verify", "--quiet", f"origin/{base}", cwd=root, check=False)
     start = f"origin/{base}" if has_remote else base
     key = st["source"].get("ref") if st["source"].get("type") == "jira" else None
     # a Jira key in the branch name links the branch, its commits and its PR to the issue
-    branch = f"{cfg['branch_prefix']}{key or a.id.lower()}-{slugify(st['title'])}"
+    branch = f"{cfg['branch_prefix']}{key or tid.lower()}-{slugify(st['title'])}"
     wt_root = pathlib.Path(cfg["worktree_root"]).expanduser() if cfg["worktree_root"] else HOME / "worktrees"
-    wt = wt_root / root.name / a.id
+    wt = wt_root / root.name / tid
     wt.parent.mkdir(parents=True, exist_ok=True)
     git("worktree", "add", "-b", branch, str(wt), start, cwd=root)
     base_sha = git("rev-parse", "HEAD", cwd=wt)
     for k, v in (("branch", branch), ("worktree", str(wt)), ("base_sha", base_sha)):
-        append_event(root, a.id, {"ev": "set", "key": k, "value": v})
-    print(json.dumps({"branch": branch, "worktree": str(wt), "base_sha": base_sha, "task_dir": str(d)}))
+        append_event(root, tid, {"ev": "set", "key": k, "value": v})
+    return {"branch": branch, "worktree": str(wt), "base_sha": base_sha, "task_dir": str(d)}
 
 
 def _worktree_tree(wt):
@@ -2059,9 +2105,15 @@ def cmd_show(a):
 
 
 def cmd_gates(a):
-    """Open gates, longest wait first: the session's gate queue."""
+    """Open gates, longest wait first: the session's gate queue. Before listing them it picks up the
+    answers the dashboard gave for these tasks (gate_answers: terminal), so a gate answered there is not asked."""
     root = project_root(a.project)
     ids = a.ids or [st["id"] for st in all_states(root)]
+    picked = [] if a.json or a.no_pickup or load_config(root).get("gate_answers") == "dashboard" \
+        else _pick_up(root, ids)
+    if picked:
+        print("Answered in the dashboard meanwhile, now picked up: act on these first, as in "
+              "Answers from the dashboard:\n" + json.dumps(picked, indent=2))
     now = dt.datetime.now(dt.timezone.utc)
     rows = []
     for tid in ids:
@@ -2181,6 +2233,8 @@ def main():
     s.add_argument("--artifact", help="file in the task dir being approved (e.g. plan.md)")
     s.add_argument("--followups", metavar="FILE",
                    help="JSON file: the follow-up questions asked after Approve, so the dashboard asks them too")
+    s.add_argument("--no-pickup", action="store_true",
+                   help="leave dashboard answers for other tasks alone (another Janus session works in this project)")
     s.set_defaults(fn=cmd_await)
 
     s = sub.add_parser("your-turn", help="hand the task to the human for steps only they can do")
@@ -2290,7 +2344,8 @@ def main():
 
     s = sub.add_parser("gates", help="open gates, longest wait first (the session's gate queue)")
     s.add_argument("ids", nargs="*", help="only these tasks (default: every task in the project)")
-    s.add_argument("--json", action="store_true")
+    s.add_argument("--json", action="store_true", help="list only: dashboard answers are not picked up")
+    s.add_argument("--no-pickup", action="store_true", help="list only: leave dashboard answers alone")
     s.set_defaults(fn=cmd_gates)
 
     s = sub.add_parser("family", help="a subtask's parent and siblings (ids, S-numbers, status, dirs)")

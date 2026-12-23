@@ -147,10 +147,11 @@ class Recording(JanusTest):
         self.ok("usage-session", "--transcript", log)
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(record("m2", "2026-01-05T09:00:02Z", U2)) + "\n")
+            f.write(json.dumps(record("m2", "2026-01-05T09:00:02Z", U2)) + "\n")  # logged once per content block
         self.ok("usage-session", "--transcript", log)
         self.ok("usage-session", "--transcript", log)
         s = json.loads((self.project / ".adlc" / "usage.json").read_text(encoding="utf-8"))["sessions"]["s1"]
-        self.assertEqual((s["input"], s["output"]), (30, 300))
+        self.assertEqual((s["input"], s["output"], s["calls"]), (30, 300, 2))
         self.assertAlmostEqual(s["usd"], (30 * 4 + 300 * 20) / 1e6)
 
     def test_import_finds_task_agents_and_janus_sessions(self):

@@ -57,6 +57,23 @@ class SessionHook(JanusTest):
 class Worktrees(JanusTest):
     use_git = True
 
+    def test_entering_a_stage_does_what_the_stage_needs_first(self):
+        tid = self.new_task("Greet the user")
+        out = self.ok("stage", tid, "plan").out.splitlines()
+        self.assertEqual(out[0], f"{tid} -> plan")
+        made = json.loads(out[1])
+        self.assertEqual(made["worktree"], self.state(tid)["worktree"], "Plan makes the worktree")
+        self.assertEqual(json.loads(self.ok("stage", tid, "plan").out.splitlines()[1])["worktree"],
+                         made["worktree"], "a revised plan keeps it")
+        with open(os.path.join(made["worktree"], "README.md"), "a", encoding="utf-8") as f:
+            f.write("more\n")
+        self.assertIn("snapshot", self.ok("stage", tid, "implement").out, "Implement takes the snapshot")
+        with open(os.path.join(made["worktree"], "new.txt"), "w", encoding="utf-8") as f:
+            f.write("new file\n")
+        since = self.ok("diff", tid, "--since-snapshot").out
+        self.assertIn("new.txt", since)
+        self.assertNotIn("README.md", since)
+
     def test_worktree_diff_and_snapshot(self):
         tid = self.new_task("Greet the user")
         made = self.ok("worktree", tid).json()

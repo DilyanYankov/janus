@@ -55,7 +55,9 @@ class Answers(JanusTest):
         self.ok("decide", tid, "approve", "--by", "dashboard")
         err = self.refused("decide", tid, "approve")
         self.assertIn("already answered (approve, from the dashboard)", err)
-        self.assertIn(f"wait {tid} --timeout 0", err)
+        self.assertIn(f'picked up now: {{"id": "{tid}"', err, "the refusal hands the answer over itself")
+        self.assertEqual(self.ok("wait", tid, "--timeout", "0").json(), [])
+        self.assertIn("already picked up", self.refused("decide", tid, "approve"))
 
     def test_an_answer_for_an_older_gate_is_refused(self):
         tid = self.new_task()
@@ -211,6 +213,31 @@ class DashboardAnswers(JanusTest):
         self.ok("status", kids[1], "aborted")  # what the session then runs changes nothing more
         self.assertEqual([e["ev"] for e in self.events(parent)].count("status"), 2)
 
+    def test_opening_a_gate_hands_over_answers_given_meanwhile(self):
+        # terminal mode: no `wait` of its own before each gate; `await` brings what the dashboard answered
+        a, b = self.new_task(), self.new_task()
+        self.at_gate(a)
+        self.ok("decide", a, "revise", "--note", "smaller", "--by", "dashboard")
+        self.ok("stage", b, "plan")
+        out = self.ok("await", b, "--gate", "hard", "--question", "Approve the plan?").out
+        self.assertIn("Answered in the dashboard meanwhile", out)
+        picked = json.loads(out[out.index("["):])
+        self.assertEqual([(p["id"], p["decision"], p["note"]) for p in picked], [(a, "revise", "smaller")])
+        self.assertEqual(self.ok("wait", "--timeout", "0").json(), [], "handed over once")
+        self.assertNotIn("meanwhile", self.ok("await", b, "--gate", "hard", "--question", "Again?").out)
+
+    def test_with_dashboard_answers_the_running_wait_hears_them_instead(self):
+        a, b = self.new_task(), self.new_task()
+        self.at_gate(a)
+        self.ok("decide", a, "approve", "--by", "dashboard")
+        self.ok("config-set", "gate_answers", "dashboard")
+        self.ok("stage", b, "plan")
+        self.assertNotIn("meanwhile", self.ok("await", b, "--gate", "hard", "--question", "Approve?").out)
+        self.ok("config-set", "gate_answers", "terminal")
+        self.assertNotIn("meanwhile", self.ok("await", b, "--gate", "hard", "--question", "Approve?",
+                                              "--no-pickup").out)
+        self.assertEqual([g["id"] for g in self.ok("wait", "--timeout", "0").json()], [a])
+
     def test_session_answers_are_not_handed_back(self):
         tid = self.new_task()
         self.at_gate(tid)
@@ -230,6 +257,21 @@ class Queue(JanusTest):
         rows = self.ok("gates", "--json").json()
         self.assertEqual([(r["id"], r["stage"]) for r in rows], [(b, "plan"), (a, "analysis")])
         self.assertEqual(self.ok("gates", c).out.strip(), "no open gates")
+
+    def test_a_gate_answered_in_the_dashboard_leaves_the_queue_with_its_answer(self):
+        a, b, other = self.new_task("A"), self.new_task("B"), self.new_task("Another session's")
+        self.at_gate(a)
+        self.at_gate(b, "plan")
+        self.at_gate(other)
+        self.ok("decide", a, "approve", "--by", "dashboard")
+        self.ok("decide", other, "approve", "--by", "dashboard")
+        out = self.ok("gates", a, b).out
+        self.assertIn("Answered in the dashboard meanwhile", out)
+        self.assertIn(f'"id": "{a}"', out)
+        self.assertNotIn(f'"id": "{other}"', out, "only the tasks named are picked up")
+        self.assertTrue(out.rstrip().endswith("Approve the plan?"), out)
+        self.assertNotIn(f"  {a} ", out.split("]")[-1], "the answered gate is not listed")
+        self.assertEqual([g["id"] for g in self.ok("wait", "--timeout", "0").json()], [other])
 
 
 if __name__ == "__main__":

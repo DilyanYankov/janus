@@ -30,6 +30,11 @@ Your own turns are bookkeeping, so that answering one task's gate never holds up
 - Do not read an artifact, a diff or code into the conversation to present it. Each agent's report is written to be shown at its gate, and the dashboard shows the full documents. Read a file only when a report leaves something out that you need to decide what happens next.
 - Keep what you write per task to a few lines, each starting with the task id.
 
+**Take few steps.** Every tool call you make costs a full re-read of this conversation, so the number of calls, not their size, is what this session spends:
+- Chain the `ADLC` commands that follow each other in one Bash call with `&&` (`ADLC decide T-3 approve && ADLC stage T-3 plan`), and act on the combined output.
+- Put calls that do not depend on each other in one message: the agents of several tasks, a task's next agent together with another task's `ADLC` command, the background `ADLC wait` together with whatever you do next. Never send the background wait alone.
+- Do not run a command only to look: `ADLC await`, `ADLC gates` and `ADLC stage` already print what you need next.
+
 ## Gate protocol
 
 Every stage ends at a gate whose kind comes from `ADLC config` → `gates.<stage>`:
@@ -48,7 +53,7 @@ To run a hard or light gate:
    - The question is a yes/no about the artifact: "Approve the T-012 analysis?", "Approve the T-012 review?". It never asks the follow-up ("Which findings should be fixed?", "Fix or proceed to PR?").
    - **Light gates** offer **Continue** and **Abort**.
 4. Only after **Approve**, ask the **follow-ups**, the questions whose answers matter only once the artifact is accepted. Ask them from `<stage>-followups.json` in a second AskUserQuestion call: one question per entry, its options in order with the recommended one first and marked "(Recommended)". Explain simpler, Revise and Abort skip this step.
-5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback>" --answers '<[{"id": "D1", "answer": "<label>"}]>'`. For a typed "Other" answer, give the human's words with `"other": true`. `decide` gives every follow-up left unanswered its recommended option, and appends the outcome to the artifact as `## Settled at the <stage> gate`, so later stages read the settled version; do not edit the artifact yourself. If the human changed the artifact, `decide` records the approval as `edit` and says so: tell the next agent to read the artifact afresh. If `decide` refuses because the gate was already answered, the human answered it in the dashboard: run `ADLC wait <id> --timeout 0` and follow that answer instead.
+5. `ADLC decide <id> <approve|revise|abort|explain> --note "<feedback>" --answers '<[{"id": "D1", "answer": "<label>"}]>'`. For a typed "Other" answer, give the human's words with `"other": true`. `decide` gives every follow-up left unanswered its recommended option, and appends the outcome to the artifact as `## Settled at the <stage> gate`, so later stages read the settled version; do not edit the artifact yourself. If the human changed the artifact, `decide` records the approval as `edit` and says so: tell the next agent to read the artifact afresh. If `decide` refuses because the gate was already answered, the human answered it in the dashboard: the refusal carries that answer (picked up now); follow it instead.
 6. On **revise**: re-run the stage's agent with the feedback and the current artifact, then return to step 1. On **explain**: follow **Explain simpler** below, then return to step 3, which again asks the gate question alone, now without Explain simpler; the gate stays open. On **abort**: `ADLC status <id> aborted` and stop work on that task only: drop it from the gate queue, ignore the report of any agent still running for it, and go on with the other tasks.
 
 A stage is complete only when its gate decision is recorded. Only then enter the next stage.
@@ -64,7 +69,7 @@ The dashboard's **Decide** button answers any open gate: Approve (Continue at li
 - **hold**, **resume**: the human put the task on hold in the dashboard, or resumed it. See **On hold**.
 - **merged**, **pr-problem**: news about a task's open PR. See **After the PR**.
 
-**`gate_answers: terminal`** (the default). Before asking each gate, run `ADLC wait --timeout 0` and pick up what it returns first: a gate answered in the dashboard is not asked again.
+**`gate_answers: terminal`** (the default). `ADLC await` and `ADLC gates` pick up the dashboard answers given meanwhile and print them under "Answered in the dashboard meanwhile": act on those first; a gate answered in the dashboard is not asked again. No separate `wait` is needed before a gate. When another Janus session works in the same project, give `gates` your task ids and pass `--no-pickup` to `await`.
 
 **`gate_answers: dashboard`.** The session never asks a gate question. At step 3, say in one line that the gate is open in the dashboard (`T-003 review is waiting on you in the dashboard`).
 1. Keep **exactly one** `ADLC wait` (no task ids) running with Bash `run_in_background` for as long as this session has tasks that are not done or aborted: start it with the first gate, and keep it running while agents work, so an answer, an abort, a hold or a resume is heard at once, whichever task it is for. Never start one per task or per gate; before starting one, check that the last one has finished.
@@ -118,7 +123,7 @@ Other tasks keep moving while the explainer works.
 One session can drive several tasks: those named when it started, and any the human adds later ("also run T-004", "start #12"), each starting as in **Start**. Keep the list of this session's tasks; it is the `<ids>` below. Each task has its own branch, worktree and task dir, so their subagents can run at the same time. The human answers one question at a time, so their gates form a queue:
 
 1. **Keep agents busy first.** Whenever a task can move without the human (a stage to start, a subagent's report to record, a summary walkthrough, a test loop back to Implement), do that before asking anything. Start subagents in the background, never wait on one when another task has something to do.
-2. **Then ask the queue's next gate.** First pick up dashboard answers (`ADLC wait --timeout 0`, see **Answers from the dashboard**). `ADLC gates <ids>` then lists the open gates, longest wait first. Ask the first one by the gate protocol; the question names how many more are waiting and which. With `gate_answers: dashboard`, wait for the dashboard instead of asking.
+2. **Then ask the queue's next gate.** `ADLC gates <ids>` lists the open gates, longest wait first, after picking up the answers given in the dashboard meanwhile (it prints them first; act on them before asking). Ask the first one by the gate protocol; the question names how many more are waiting and which. With `gate_answers: dashboard`, wait for the dashboard instead of asking.
 3. **After each answer**, record it with `ADLC decide`, start that task's next step (step 1), and only then ask the next gate. An **Explain simpler** answer keeps its gate first: after the explanation, ask the same gate again, before the others.
 4. When no gate is open and every task's subagent is running, say which tasks are running and what each is doing, and wait for their reports.
 
@@ -135,10 +140,10 @@ A proposed split does not change the gate's options: approving the analysis appr
 If the human approves a **split**: the analyst wrote each subtask's spec to `split-S<n>.md` in the task dir, its title on the first line (`# <title>`). For each, run `ADLC create --title "<title>" --body-file <task dir>/split-S<n>.md --parent <id> --type <type> --start-stage plan`, in S-number order: a subtask's place among its parent's children is its S-number, which `ADLC family <id>` lists. Then run `ADLC source-split <id>` (for a GitHub task this creates a linked sub-issue per subtask, for a Jira task a sub-task or child issue per subtask; report their URLs), `ADLC status <id> split`, and ask which subtask to start now, and continue this run with that subtask's id from stage 3. Subtasks are created paused ("not started"); the others stay paused until someone runs them.
 
 ### 3. Plan: gate `hard`
-`ADLC stage <id> plan`, then `ADLC worktree <id>` (creates the branch and isolated worktree; every later stage works there). Spawn `janus:planner`. Its report gives the approach, the number of changes and test cases, the test command and the decisions. Say that approving the plan approves **the test cases** that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
+`ADLC stage <id> plan`. It also creates the branch and isolated worktree the first time, and prints them as JSON (`branch`, `worktree`, `base_sha`); every later stage works there. Spawn `janus:planner`. Its report gives the approach, the number of changes and test cases, the test command and the decisions. Say that approving the plan approves **the test cases** that define done. If the plan names a test command and config has none, save it with `ADLC config-set test_command "<cmd>"`.
 
 ### 4. Implement: gate `summary`
-`ADLC stage <id> implement`, then `ADLC snapshot <id>`, then spawn `janus:implementer` with the plan (plus the latest `test-report.md` or review findings when looping).
+`ADLC stage <id> implement` (it also snapshots the worktree, which the walkthrough compares against), then spawn `janus:implementer` with the plan (plus the latest `test-report.md` or review findings when looping).
 
 Then `ADLC walkthrough <id>`. It writes this loop's **change walkthrough** to `walkthrough.md` (each changed file's What / Why / Approach / Risk entry beside its diff, then the deviations and the test result), refreshes `changes.diff`, and prints a digest: one line per file, the deviations and the tests. Show the digest as printed and link `walkthrough.md`; the dashboard shows it as **Walkthrough**. A file the digest flags as having no entry in `impl-report.md` is a question for the implementer on the next loop.
 
