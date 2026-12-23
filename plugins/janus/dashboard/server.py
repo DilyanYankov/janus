@@ -62,6 +62,37 @@ def _frontmatter(text):
     return dict(re.findall(r"^(\w+):\s*(.+)$", m.group(1), M)) if m else {}
 
 
+GIST_MAX = 200
+
+
+def task_gist(d):
+    """What the task is about in one sentence, so a human coming back to it knows at a glance: the
+    analysis's `gist:`, else the first sentence of its Understanding, else a subtask's Goal line."""
+    def first_sentence(text):
+        text = re.sub(r"\s+", " ", re.sub(r"[*`_]", "", text)).strip()
+        m = re.match(r"(.+?[.!?])(\s|$)", text)
+        out = m.group(1) if m else text
+        out = out[:1].upper() + out[1:]
+        return out if len(out) <= GIST_MAX else out[:GIST_MAX - 1].rstrip() + "…"
+    try:
+        a = (d / "analysis.md").read_text(encoding="utf-8", errors="replace")
+        g = _frontmatter(a).get("gist", "").strip().strip('"')
+        if g:
+            return first_sentence(g)
+        m = re.search(r"^## Understanding\s*\n+(.+?)(?:\n\s*\n|\n#|\Z)", a, re.S | M)
+        if m:
+            return first_sentence(m.group(1))
+    except OSError:
+        pass
+    try:
+        m = re.search(r"^Goal:\s*(.+)$", (d / "task.md").read_text(encoding="utf-8", errors="replace"), M)
+        if m:
+            return first_sentence(m.group(1).split(" · ")[0])
+    except OSError:
+        pass
+    return ""
+
+
 def doc_summary(name, text):
     """One short line (+ tone: good | bad | warn | neutral) describing an artifact, for chips."""
     try:
@@ -196,6 +227,7 @@ def state():
                             docs.append({"name": a, "label": DOC_LABELS[a], "summary": summary, "tone": tone,
                                          "mtime": f.stat().st_mtime})
                     st["artifacts"] = [x["name"] for x in docs]
+                    st["gist"] = task_gist(d)
                     st["docs"] = docs
                     tasks.append(st)
         gates, currency = dict(DEFAULT_GATES), dict(DEFAULT_CURRENCY)

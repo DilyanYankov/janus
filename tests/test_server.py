@@ -139,6 +139,26 @@ class Server(JanusTest):
             self.ok("set", tid, "document", "docs/out.md")
             self.assertEqual(self.request("GET", q + "document")[0], 404)
 
+    def test_each_task_carries_a_one_line_gist(self):
+        own = self.new_task("With a gist")
+        self.write(own, "analysis.md", "---\ngist: Prices show in divines above 1 divine.\ntype: feature\n---\n"
+                                       "# Analysis\n\n## Understanding\nSomething longer. And more.\n")
+        older = self.new_task("Analysed before gists")
+        self.write(older, "analysis.md", "---\ntype: bug\n---\n# Analysis\n\n## Understanding\n"
+                                         "The **watch** mode\nstops after one hour. Users lose prices.\n\n## Acceptance criteria\n")
+        sub = self.new_task("A subtask")
+        self.write(sub, "task.md", "# A subtask\n\nGoal: answer two questions with recorded data · Depends on: none\n")
+        long = self.new_task("Long")
+        self.write(long, "analysis.md", "---\ngist: " + "word " * 60 + "\n---\n")
+        bare = self.new_task("Not analysed")
+        gists = {t["id"]: t["gist"] for p in json.loads(self.request("GET", "/api/state")[1])["projects"]
+                 if p["path"] == str(self.project) for t in p["tasks"]}
+        self.assertEqual(gists[own], "Prices show in divines above 1 divine.")
+        self.assertEqual(gists[older], "The watch mode stops after one hour.")
+        self.assertEqual(gists[sub], "Answer two questions with recorded data")
+        self.assertTrue(gists[long].endswith("…") and len(gists[long]) <= 200, gists[long])
+        self.assertEqual(gists[bare], "")
+
     def test_a_foreign_host_name_is_refused(self):
         self.assertEqual(self.request("GET", "/api/state", host="evil.example:80")[0], 403)
 

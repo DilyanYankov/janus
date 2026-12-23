@@ -85,7 +85,8 @@ function renderList(items) {
 
 function frontmatterChips(fm) {
   const pairs = [...fm.matchAll(/^(\w+):\s*(.+)$/gm)].map(m => [m[1], m[2].replace(/^"|"$/g, "")]);
-  return `<div class="fm">${pairs.map(([k, v]) => `<span class="fm-item"><span class="muted">${esc(k)}</span> ${esc(v)}</span>`).join("")}</div>`;
+  const gist = pairs.find(([k]) => k === "gist");  // a sentence, not a chip: shown as the document's lead
+  return (gist ? `<p class="gist-block">${esc(gist[1])}</p>` : "") + `<div class="fm">${pairs.filter(([k]) => k !== "gist").map(([k, v]) => `<span class="fm-item"><span class="muted">${esc(k)}</span> ${esc(v)}</span>`).join("")}</div>`;
 }
 
 function codeBlock(lang, body) {
@@ -231,7 +232,9 @@ async function openArtifact(projectPath, id, name, keepScroll = false) {
   const body = !r.ok ? `<p class="muted">This document is not available.</p>`
     : name.endsWith(".diff") ? renderDiff(text, headings) : renderMarkdown(text, headings);
   const doc = (t.docs || []).find(d => d.name === name);
-  $("#docs-title").innerHTML = `<span class="muted">${esc(t.project)} · ${esc(t.id)}</span> ${esc(t.title)}`;
+  $("#docs-title").innerHTML = `<span class="muted">${esc(t.project)} · ${esc(t.id)}</span> ${esc(t.title)}`
+    + (t.gist ? ` <span class="muted gist-inline">· ${esc(t.gist)}</span>` : "");
+  $("#docs-title").title = t.gist ? `${t.title}: ${t.gist}` : t.title;
   $("#docs-nav").innerHTML = docNav(t, name, headings);
   $("#docs-main").innerHTML = `<div class="doc-head"><h1>${esc(doc?.label || name)}</h1><span class="muted">${esc(name === "document" ? t.document || name : name)}</span></div>
     <div class="md-body ${name === "human-steps.md" ? "steps" : ""}">${body}</div>`;
