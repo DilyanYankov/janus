@@ -1176,7 +1176,7 @@ def cmd_await(a):
               "ask again with Approve | Revise | Abort. Follow-ups come only after Approve.")
     if picked:
         print("Answered in the dashboard meanwhile, now picked up: act on these first, as in "
-              "Answers from the dashboard, then ask this gate:\n" + json.dumps(picked, indent=2))
+              "Answers from the dashboard, then ask this gate:\n" + json.dumps(picked))
 
 
 def _pick_up(root, ids):
@@ -1355,7 +1355,7 @@ def cmd_wait(a):
                 append_event(root, tid, {"ev": "ack"})
                 found.append({"id": tid, **pd})
         if found or (deadline is not None and time.monotonic() >= deadline):
-            print(json.dumps(found, indent=2))
+            print(json.dumps(found))
             return
         time.sleep(1)
 
@@ -2097,11 +2097,52 @@ def cmd_rebuild(a):
     print(f"rebuilt {len(ids)} task{'s' if len(ids) != 1 else ''}")
 
 
+BRIEF_KEYS = ("id", "title", "stage", "status", "gate", "hold", "pending_decision", "parent", "children",
+              "worktree", "branch", "base_sha", "pr_url", "impl_loops", "test_failures")
+
+
 def cmd_show(a):
     root = project_root(a.project)
     task_dir(root, a.id)
     st = rebuild(root, a.id)
+    if a.brief:  # what the session needs to decide what happens next, without the history
+        st = {k: st[k] for k in BRIEF_KEYS if st.get(k) not in (None, [], "")}
+        if st.get("gate"):
+            st["gate"] = {k: v for k, v in st["gate"].items() if k not in ("artifact_sha", "followups") and v}
+        print(json.dumps(st))
+        return
     print(json.dumps(st, indent=2))
+
+
+def cmd_brief(a):
+    """An agent's inputs in a few lines, so the session's prompt for it can stay short: where the task's
+    files and code are, what loop it is in, and the human's latest answer."""
+    root = project_root(a.project)
+    d = task_dir(root, a.id)
+    st = derive(root, a.id)
+    cfg = load_config(root)
+    review_rounds = st["stages"]["review"]["visits"]
+    lines = [f"{st['id']} · {st['title']} · stage {st['stage']} (implementation loops {st['impl_loops']}, "
+             f"test failures {st['test_failures']}, review rounds {review_rounds})",
+             f"project: {root}",
+             f"task dir: {d} (files: {', '.join(sorted(f.name for f in d.iterdir() if f.is_file() and not f.name.startswith('.') and f.name not in ('events.jsonl', 'state.json')))})"]
+    if st["worktree"]:
+        lines.append(f"worktree: {st['worktree']} · branch {st['branch']} · base commit {st['base_sha']} "
+                     f"(base branch {cfg['base_branch']})")
+    if cfg.get("test_command"):
+        lines.append(f"test command: {cfg['test_command']}")
+    src = st["source"]
+    if src.get("ref") or src.get("url"):
+        lines.append(f"source: {src['type']} {src.get('ref', '')} {src.get('url', '')}".rstrip())
+    if st["pr_url"]:
+        lines.append(f"PR: {st['pr_url']}")
+    if st["decisions"]:
+        x = st["decisions"][-1]
+        ans = "; ".join(f"{y['id']}: " + (", ".join(y["answer"]) if isinstance(y["answer"], list) else str(y["answer"]))
+                        for y in x.get("answers", []))
+        lines.append(f"latest answer: {x['decision']} at the {x['stage']} gate, from the {x['by']}"
+                     + (f' · note: "{x["note"]}"' if x.get("note") else "") + (f" · {ans}" if ans else ""))
+    print("\n".join(lines))
 
 
 def cmd_gates(a):
@@ -2113,7 +2154,7 @@ def cmd_gates(a):
         else _pick_up(root, ids)
     if picked:
         print("Answered in the dashboard meanwhile, now picked up: act on these first, as in "
-              "Answers from the dashboard:\n" + json.dumps(picked, indent=2))
+              "Answers from the dashboard:\n" + json.dumps(picked))
     now = dt.datetime.now(dt.timezone.utc)
     rows = []
     for tid in ids:
@@ -2358,7 +2399,12 @@ def main():
 
     s = sub.add_parser("show", help="print a task's derived state")
     s.add_argument("id")
+    s.add_argument("--brief", action="store_true", help="only what decides the next step, on one line")
     s.set_defaults(fn=cmd_show)
+
+    s = sub.add_parser("brief", help="an agent's inputs: task dir, worktree, loop, test command, latest answer")
+    s.add_argument("id")
+    s.set_defaults(fn=cmd_brief)
 
     s = sub.add_parser("list", help="list tasks")
     s.add_argument("--all", action="store_true", help="every registered project")
