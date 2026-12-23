@@ -191,6 +191,7 @@ function openHold(t) {
     .filter(x => x.project_path === t.project_path && x.id !== t.id && !FINAL.has(x.status));
   $("#hold-form").innerHTML = `
     <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(nameOf(t, t.stage))} · ${esc(t.title)}</div>
+    ${t.gist ? `<div class="gist-block">${esc(t.gist)}</div>` : ""}
     <div class="ques">Put ${esc(t.id)} on hold</div>
     <div class="hint" style="margin:0">No agent works on it and it asks you nothing until you resume it. ${t.status === "working"
       ? "The agent working on it now may finish, but nothing more starts." : t.status === "awaiting-human" ? "Its open gate waits, and opens again when you resume." : ""}</div>
@@ -304,6 +305,9 @@ function tokensByAgent(t) {
   return `<h3>Cost per agent</h3><dl class="facts">${rows}</dl>`;
 }
 
+// What the task is about, in a sentence from its analysis: for the human coming back to it
+const gistLine = (t) => t.gist ? `<div class="gist" title="${esc(t.gist)}">${esc(t.gist)}</div>` : "";
+
 function taskRow(t) {
   const { work, wait, st } = totals(t);
   const inStage = t.stage ? st[t.stage].work + st[t.stage].wait : 0;
@@ -317,7 +321,7 @@ function taskRow(t) {
   return `<div class="row" data-open="${esc(key(t))}" aria-expanded="${isOpen}">
       <span class="id">${esc(t.id)}</span>
       <div style="min-width:0"><div class="title">${KIND_LABEL[t.kind] ? `<span class="chip kind">${KIND_LABEL[t.kind]}</span>` : ""}${t.type ? `<span class="chip">${esc(t.type)}</span>` : ""}${esc(t.title)}</div>
-        <div class="sub">${esc(sub)}</div></div>
+        ${gistLine(t)}<div class="sub">${esc(sub)}</div></div>
       ${pipeline(t)}
       <div>${statusLabel(t)}<div class="sub">${statusSub(t, inStage)}</div></div>
       <div class="num">${t.impl_loops}<small>loops</small></div>
@@ -400,7 +404,7 @@ function render() {
     : `<h2>Needs you · the gates are open</h2><div class="card list needs">` + needs.map(t =>
     `<div class="row" data-open="${esc(key(t))}">
       <span class="badge warn" aria-label="${holdInfo(t) ? "Waiting on you to resume it" : "Needs your decision"}">!</span>
-      <div style="min-width:0"><div class="title">${esc(t.title)}</div><div class="sub">${esc(t.project)} · ${esc(t.id)} · ${nameOf(t, t.stage)} ${t.gate?.kind ? "(" + esc(gateKind(t.gate.kind)) + ")" : ""}</div></div>
+      <div style="min-width:0"><div class="title">${esc(t.title)}</div>${gistLine(t)}<div class="sub">${esc(t.project)} · ${esc(t.id)} · ${nameOf(t, t.stage)} ${t.gate?.kind ? "(" + esc(gateKind(t.gate.kind)) + ")" : ""}</div></div>
       <div class="q">${prInfo(t) ? esc(prInfo(t).ask)
         : holdInfo(t) ? `On hold: ${esc(holdInfo(t).text)}${holdInfo(t).note ? " · " + esc(holdInfo(t).note) : ""}`
         : explaining(t) ? `Simpler explanation asked; no session has picked it up. Run <code>/janus:run ${esc(t.id)}</code>`

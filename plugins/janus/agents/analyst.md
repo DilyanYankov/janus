@@ -27,6 +27,7 @@ Read the task, then read the code it touches until you can name the affected fil
 
 ```markdown
 ---
+gist: <one sentence, at most 120 characters: what changes, and for whom>
 kind: <code|doc|research>
 type: <type>
 size: <S|M|L|XL>
@@ -58,6 +59,8 @@ Goal: <one line> · Depends on: <none | S#>
 ```
 
 When you propose a split, also write each subtask's spec to `split-S<n>.md` in the task dir, ready to become its `task.md` if the human approves: `# <title>` on the first line, then its goal, dependencies, acceptance criteria, the decisions from this analysis it inherits, and "Part of <parent id>".
+
+The `gist` is what the dashboard shows under the task's title, so a human coming back from other tasks knows at once what this one is about. Write it in plain words, as the outcome, without the task id or jargon: "Prices on the item card show in divines when the price is above 1 divine."
 
 Done when every acceptance criterion is checkable by a test or a direct observation, every affected area names a real path, and each proposed subtask carries its own criteria.
 

@@ -167,6 +167,8 @@ dialog.decide::backdrop { background: rgba(0,0,0,0.40); }
 .row .id { font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; }
 .title { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub { color: var(--text-secondary); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gist { color: var(--text-primary); opacity: .78; font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gist-block { font-size: 13px; color: var(--text-secondary); margin: 2px 0 10px; }
 .chip { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 4px;
   padding: 0 5px; margin-right: 6px; font-weight: 500; }
 .chip.kind { color: var(--text-primary); border-color: var(--series-1); }
@@ -243,6 +245,7 @@ dialog.drawer { margin: 0 0 0 auto; padding: 0; height: 100vh; max-height: 100vh
 dialog.drawer::backdrop { background: rgba(0,0,0,0.30); }
 .drawer-in { display: grid; grid-template-rows: auto auto 1fr; height: 100%; }
 .drawer-head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--border); }
+.drawer-head #docs-title .gist-inline { font-weight: 400; }
 .drawer-head #docs-title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-body { display: grid; grid-template-columns: 250px 1fr; min-height: 0; }
 #docs-nav { border-right: 1px solid var(--border); padding: 12px 10px; overflow-y: auto; background: var(--page); }

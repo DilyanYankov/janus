@@ -159,6 +159,7 @@ function openDecide(t, focus) {
     const stage = nameOf(t, g.stage) || g.stage;
     $("#decide-form").innerHTML = `
       <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(stage)} (${esc(gateKind(g.kind))}) · ${esc(t.title)}</div>
+      ${t.gist ? `<div class="gist-block">${esc(t.gist)}</div>` : ""}
       <div class="ques">${esc(g.question || "Decide this gate")}</div>
       ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
       ${followupsHtml(g)}
