@@ -1,7 +1,7 @@
 ---
 name: run
 description: Run or resume an ADLC task through intake, analysis, plan, implement, test, review, PR and close-out, with human gates.
-argument-hint: "[task id | inbox file | issue number]"
+argument-hint: "[task id | issue number | Jira key | inbox file]"
 disable-model-invocation: true
 ---
 
@@ -29,7 +29,8 @@ Your own turns are bookkeeping, so that answering one task's gate never holds up
 - Start every agent in the background, and start several in one message when several tasks are ready. Give every agent the task id, the task dir, the project root and the `ADLC` command with its full path (`python3 <plugin root>/scripts/adlc.py`), besides what its stage below names.
 - Start each agent on its model: `models.<agent>` in `ADLC config` (`tester`, `writer`, …; read it once per session, and again when the human changes it). Pass a set value as the Agent tool's `model`; leave `model` out when it is empty, so the agent runs on this session's model.
 - Do not read an artifact, a diff or code into the conversation to present it. Each agent's report is written to be shown at its gate, and the dashboard shows the full documents. Read a file only when a report leaves something out that you need to decide what happens next.
-- Keep what you write per task to a few lines, each starting with the task id.
+- Keep what you write per task to a few lines, each starting with the task's name.
+- **Name tasks the way the human knows them.** A task from a GitHub issue or a Jira issue goes by that ID: `#105` or `PROJ-12` (its `label` in `show --brief`; `brief`, `gates` and `list` print it). Write `#105 (T-058)` the first time a task comes up in a message, then `#105`. A task with no label (an inbox file, a manual task, a subtask not yet published) goes by its T-number. Every `ADLC` command takes either: `ADLC show 105`, `ADLC decide PROJ-12 approve` (write `105`, or quote `"#105"`: an unquoted `#` starts a shell comment).
 
 **Take few steps.** Every tool call you make costs a full re-read of this conversation, so the number of calls, not their size, is what this session spends:
 - Chain the `ADLC` commands that follow each other in one Bash call with `&&` (`ADLC decide T-3 approve && ADLC stage T-3 plan`), and act on the combined output.
@@ -49,7 +50,7 @@ To run a hard or light gate:
 
 1. `ADLC await <id> --gate <hard|light|escalation> --question "<one line>" --artifact <file>`. This starts the human-wait clock and fingerprints the artifact. When the stage's agent wrote `<stage>-followups.json` in the task dir (the analysis's open questions, the plan's decisions, which review findings to fix), add `--followups <task dir>/<stage>-followups.json`, so the dashboard asks them with its Approve.
 2. Present the gate: the artifact's path, the agent's report as it returned it, and that the human may edit the file before approving. With `gate_answers: dashboard`, one line instead (step 3 below). Never restate or summarise a report you have shown, now or in a later message.
-3. With `gate_answers` set to `dashboard` (`ADLC config`), do not ask: follow **Answers from the dashboard** below. Otherwise ask the **gate question alone**: one AskUserQuestion call holding only that one question. Its header is the task id and stage, at most 12 characters (`T-003 review`, `T-003 close`). When other gates are queued (see **Several tasks in one session**), end the question with them: "Approve the T-003 review? (2 more waiting: T-004 plan, T-005 PR)".
+3. With `gate_answers` set to `dashboard` (`ADLC config`), do not ask: follow **Answers from the dashboard** below. Otherwise ask the **gate question alone**: one AskUserQuestion call holding only that one question. Its header is the task's name and the stage, at most 12 characters (`#105 review`, `T-003 close`). When other gates are queued (see **Several tasks in one session**), end the question with them: "Approve the #105 review? (2 more waiting: #106 plan, T-005 PR)".
    - **Hard gates** (Analysis, Plan, Review, PR) always offer exactly these four options, in this order: **Approve**, **Explain simpler**, **Revise** (the human's feedback goes in the note), **Abort**. Explain simpler is chosen at most once per gate: after the explanation, the gate is asked again with **Approve**, **Revise**, **Abort** (`ADLC show <id>` → `gate.explained_at` says it was chosen). A gate reopened after Revise offers it again. Otherwise never rename, merge, drop or replace an option, even when the artifact holds a choice (a proposed split, findings to fix, decisions D1…). That choice is a follow-up in step 4, or the human states it through Revise.
    - The question is a yes/no about the artifact: "Approve the T-012 analysis?", "Approve the T-012 review?". It never asks the follow-up ("Which findings should be fixed?", "Fix or proceed to PR?").
    - **Light gates** offer **Continue** and **Abort**.
@@ -109,7 +110,7 @@ Other tasks keep moving while the explainer works.
 
 1. If `.adlc/config.json` is missing, ask the human for the task source (local inbox folder, this repo's GitHub issues, or Jira Cloud), then run `ADLC init` (add `--source github` for issues, or `--source jira --site https://<theirs>.atlassian.net` for Jira) and show them the result. **intake-sources.md** has what each source needs.
 2. With task id arguments (`/janus:run T-002`, or several: `/janus:run T-002 T-003`): `ADLC show <id> --brief` for each and resume it (see **Resume**).
-   With a file, issue-number or Jira-key argument: `ADLC intake-import <ref>` (several Jira keys at once: `ADLC intake-import ABC-1 ABC-2`).
+   With an issue-number or Jira-key argument, first `ADLC show <ref> --brief`: when a task already comes from that issue, it prints that task; resume it. When it says `unknown task`, the issue is new: `ADLC intake-import <ref>` (several Jira keys at once: `ADLC intake-import ABC-1 ABC-2`). With a file argument: `ADLC intake-import <file>`.
    With no argument: gather the candidates, `ADLC list --json` (in-flight tasks; read each one's `task.md`) and `ADLC intake-list` (new inbox files or open issues, each with its `body`), and ask which to work on. Build the **task menu** like this:
    - When there are more than 4 candidates, first print the full numbered list in the chat: ref, title, and a one-line summary of each.
    - Then ask one AskUserQuestion, single-select, holding up to 4 options: in-flight tasks waiting on the human first, then other in-flight tasks, then new tasks in source order. Each option has:

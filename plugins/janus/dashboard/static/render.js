@@ -129,7 +129,7 @@ function detail(t) {
   return `<div class="detail">${gateBar(t)}${holdBar(t)}
     <div>
       <h3>Time per stage</h3>
-      ${stageTimeChart(st, key(t), `Time per stage for ${t.id}`, t)}
+      ${stageTimeChart(st, key(t), `Time per stage for ${nameOfTask(t)}`, t)}
       <h3>Documents</h3><div class="docs-strip">${arts}</div>
     </div>
     <div>
@@ -144,8 +144,9 @@ function detail(t) {
         <dt>Review findings</dt><dd>${review}</dd>
         ${t.branch ? `<dt>Branch</dt><dd>${esc(t.branch)}</dd>` : ""}
         ${t.pr_url ? `<dt>Pull request</dt><dd><a href="${esc(t.pr_url)}" target="_blank" rel="noopener">${esc(t.pr_url.replace(/^https:\/\/github.com\//, ""))}</a></dd>` : ""}
-        ${t.parent ? `<dt>Parent</dt><dd>${esc(t.parent)}</dd>` : ""}
-        ${t.children?.length ? `<dt>Subtasks</dt><dd>${t.children.map(esc).join(", ")}</dd>` : ""}
+        ${labelOf(t) ? `<dt>Source</dt><dd>${t.source.url ? `<a href="${esc(t.source.url)}" target="_blank" rel="noopener">${esc(labelOf(t))}</a>` : esc(labelOf(t))} · <span class="muted">Janus id ${esc(t.id)}</span></dd>` : ""}
+        ${t.parent ? `<dt>Parent</dt><dd>${esc(nameOfId(t, t.parent))}</dd>` : ""}
+        ${t.children?.length ? `<dt>Subtasks</dt><dd>${t.children.map(c => esc(nameOfId(t, c))).join(", ")}</dd>` : ""}
       </dl>
       ${tokensByStage(t)}${tokensByAgent(t)}
       <h3>Gate decisions</h3><ul class="timeline">${decisions}</ul>
@@ -161,9 +162,9 @@ function holdInfo(t) {
   if (t.status !== "on-hold" || !t.hold) return null;
   const h = t.hold;
   if (h.kind === "task") {
-    const dep = DATA.projects.flatMap(p => p.tasks).find(x => x.project_path === t.project_path && x.id === h.on);
+    const dep = taskById(t, h.on), on = dep ? nameOfTask(dep) : h.on;
     const ready = !!dep && FINAL.has(dep.status);
-    const where = !dep ? h.on : ready ? `${h.on} is ${dep.status}` : `${h.on} (${nameOf(dep, dep.stage) || "not started"})`;
+    const where = !dep ? on : ready ? `${on} is ${dep.status}` : `${on} (${nameOf(dep, dep.stage) || "not started"})`;
     return { text: ready ? `${where}: ready to resume` : `Waiting on ${where}`, note: h.note, ready, needsYou: ready, h };
   }
   if (h.kind === "human-test") return { text: "Needs a human test", note: h.note, ready: false, needsYou: true, h };
@@ -190,16 +191,16 @@ function openHold(t) {
   const others = DATA.projects.flatMap(p => p.tasks)
     .filter(x => x.project_path === t.project_path && x.id !== t.id && !FINAL.has(x.status));
   $("#hold-form").innerHTML = `
-    <div class="who">${esc(t.project)} · ${esc(t.id)} · ${esc(nameOf(t, t.stage))} · ${esc(t.title)}</div>
+    <div class="who">${esc(t.project)} · ${esc(fullName(t))} · ${esc(nameOf(t, t.stage))} · ${esc(t.title)}</div>
     ${t.gist ? `<div class="gist-block">${esc(t.gist)}</div>` : ""}
-    <div class="ques">Put ${esc(t.id)} on hold</div>
+    <div class="ques">Put ${esc(nameOfTask(t))} on hold</div>
     <div class="hint" style="margin:0">No agent works on it and it asks you nothing until you resume it. ${t.status === "working"
       ? "The agent working on it now may finish, but nothing more starts." : t.status === "awaiting-human" ? "Its open gate waits, and opens again when you resume." : ""}</div>
     <fieldset class="hold-kinds"><legend class="hint" style="margin-bottom:4px">Why</legend>
       <label><input type="radio" name="hk" value="task" ${others.length ? "checked" : "disabled"}><span>It depends on another task
         <small>${others.length ? "It waits until that task is done; then it shows up under Needs you, ready to resume." : "No other task in flight in this project."}</small>
         ${others.length ? `<select id="hold-on" aria-label="The task it waits on">${others.map(x =>
-          `<option value="${esc(x.id)}">${esc(x.id)} · ${esc(x.title)}</option>`).join("")}</select>` : ""}</span></label>
+          `<option value="${esc(x.id)}">${esc(nameOfTask(x))} · ${esc(x.title)}</option>`).join("")}</select>` : ""}</span></label>
       <label><input type="radio" name="hk" value="human-test" ${others.length ? "" : "checked"}><span>It needs a test only I can do
         <small>Listed under Needs you until you resume it. Say what to test below.</small></span></label>
       <label><input type="radio" name="hk" value="other"><span>Something else<small>Say why below.</small></span></label>
@@ -231,9 +232,9 @@ async function resumeTask(t) {
   const gate = t.hold?.prev?.status === "awaiting-human";
   try {
     await post("/api/release", { project: t.project_path, id: t.id });
-    toast(`${t.id}: resumed. ` + (gate ? "Its gate is open again." : `A session running it picks it up; if none is, run /janus:run ${t.id}.`), true);
+    toast(`${nameOfTask(t)}: resumed. ` + (gate ? "Its gate is open again." : `A session running it picks it up; if none is, run /janus:run ${t.id}.`), true);
     poll();
-  } catch (err) { toast(`${t.id}: ${err.message}`, false); }
+  } catch (err) { toast(`${nameOfTask(t)}: ${err.message}`, false); }
 }
 
 function statusSub(t, inStage) {
@@ -315,11 +316,11 @@ function taskRow(t) {
   const sub = unheard(t) || (x ? (x.picked ? `Writing a simpler explanation of the ${x.what}`
                             : `Simpler explanation asked; no session has picked it up. Run /janus:run ${t.id}`)
             : t.status === "awaiting-human" && t.gate?.question ? "Waiting on you: " + t.gate.question
-            : t.summary || (t.parent ? `Subtask of ${t.parent}`
-              : t.source?.type === "github" ? `Issue #${t.source.ref}` : t.source?.ref || ""));
+            : t.summary || (t.parent ? `Subtask of ${nameOfId(t, t.parent)}`
+              : labelOf(t) ? "" : t.source?.ref || ""));
   const isOpen = open.has(key(t));
   return `<div class="row" data-open="${esc(key(t))}" aria-expanded="${isOpen}">
-      <span class="id">${esc(t.id)}</span>
+      <span class="id">${labelOf(t) ? `<b>${esc(labelOf(t))}</b><small>${esc(t.id)}</small>` : esc(t.id)}</span>
       <div style="min-width:0"><div class="title">${KIND_LABEL[t.kind] ? `<span class="chip kind">${KIND_LABEL[t.kind]}</span>` : ""}${t.type ? `<span class="chip">${esc(t.type)}</span>` : ""}${esc(t.title)}</div>
         ${gistLine(t)}<div class="sub">${esc(sub)}</div></div>
       ${pipeline(t)}
@@ -404,7 +405,7 @@ function render() {
     : `<h2>Needs you · the gates are open</h2><div class="card list needs">` + needs.map(t =>
     `<div class="row" data-open="${esc(key(t))}">
       <span class="badge warn" aria-label="${holdInfo(t) ? "Waiting on you to resume it" : "Needs your decision"}">!</span>
-      <div style="min-width:0"><div class="title">${esc(t.title)}</div>${gistLine(t)}<div class="sub">${esc(t.project)} · ${esc(t.id)} · ${nameOf(t, t.stage)} ${t.gate?.kind ? "(" + esc(gateKind(t.gate.kind)) + ")" : ""}</div></div>
+      <div style="min-width:0"><div class="title">${esc(t.title)}</div>${gistLine(t)}<div class="sub">${esc(t.project)} · ${esc(fullName(t))} · ${nameOf(t, t.stage)} ${t.gate?.kind ? "(" + esc(gateKind(t.gate.kind)) + ")" : ""}</div></div>
       <div class="q">${prInfo(t) ? esc(prInfo(t).ask)
         : holdInfo(t) ? `On hold: ${esc(holdInfo(t).text)}${holdInfo(t).note ? " · " + esc(holdInfo(t).note) : ""}`
         : explaining(t) ? `Simpler explanation asked; no session has picked it up. Run <code>/janus:run ${esc(t.id)}</code>`
