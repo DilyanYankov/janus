@@ -179,6 +179,35 @@ class Listing(JanusTest):
         self.assertEqual(self.ok("show", a).json()["title"], "Alpha")
         self.assertEqual(self.ok("path", a).out.strip(), str(self.task_dir(a)))
 
+    def test_show_brief_keeps_what_decides_the_next_step(self):
+        tid = self.new_task("Alpha")
+        self.at_gate(tid, "plan", artifact="plan.md", followups=[
+            {"id": "D1", "question": "Where?", "options": [{"label": "Here"}, {"label": "There"}]}])
+        brief = self.ok("show", tid, "--brief")
+        self.assertEqual(len(brief.out.strip().splitlines()), 1)
+        got = brief.json()
+        self.assertEqual((got["stage"], got["status"], got["gate"]["kind"]), ("plan", "awaiting-human", "hard"))
+        self.assertNotIn("followups", got["gate"])
+        self.assertNotIn("stages", got)
+        self.assertLess(len(brief.out), len(self.ok("show", tid).out) / 3)
+
+
+class Brief(JanusTest):
+    def test_an_agent_gets_its_inputs_from_brief(self):
+        tid = self.new_task("Greet the user")
+        self.at_gate(tid, "plan", artifact="plan.md", followups=[
+            {"id": "D1", "question": "Where?", "options": [{"label": "Here"}, {"label": "There"}]}])
+        self.ok("decide", tid, "approve", "--note", "keep it small", "--answers", '[{"id": "D1", "answer": "There"}]')
+        self.ok("config-set", "test_command", "npm test")
+        self.ok("stage", tid, "implement")
+        out = self.ok("brief", tid).out
+        self.assertIn(f"{tid} · Greet the user · stage implement", out)
+        self.assertIn(f"task dir: {self.task_dir(tid)} (files: followups.json, plan.md, task.md)", out)
+        self.assertIn("test command: npm test", out)
+        self.assertIn('latest answer: approve at the plan gate, from the session · note: "keep it small" · D1: There', out)
+        self.assertNotIn("events.jsonl", out)
+        self.assertNotIn("source:", out, "a task made by hand has no source to point at")
+
 
 if __name__ == "__main__":
     unittest.main()

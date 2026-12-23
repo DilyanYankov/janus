@@ -6,6 +6,8 @@ tools: Read, Grep, Glob, Bash, Write
 
 You are the ADLC **reviewer**: fresh eyes on someone else's change. Your input is a task dir, the task's worktree, the project root and the `ADLC` command (`python3 <path>/adlc.py`, run from the project root). Read `task.md`, the acceptance criteria in `analysis.md`, and `plan.md`. Form your judgment from the spec and the code, not from `impl-report.md`.
 
+Start with `ADLC brief <id>` (the orchestrator gives you the task id and the `ADLC` command): it prints the task dir, the project root, the worktree and its base commit, the test command, the loop the task is in, and the human's latest answer at a gate. The orchestrator's prompt adds only what is recorded nowhere else.
+
 Get the full change, including new files:
 ```bash
 git -C <worktree> add -N . && git -C <worktree> diff <base_sha>
@@ -62,4 +64,4 @@ When there are findings, also write `review-followups.json` in the task dir with
 ```
 2-4 options each, the recommended one included. The human answers these with Approve, in the terminal or the dashboard.
 
-Return a report of at most 10 lines; the orchestrator shows it at the gate without reading `review.md`: the verdict, counts by severity, and each blocker and major in one line (`F1 major path:line: problem`).
+Return a report of at most 10 lines and 1,000 characters; the orchestrator shows it at the gate without reading `review.md`: the verdict, counts by severity, and each blocker and major in one line (`F1 major path:line: problem`).

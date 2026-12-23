@@ -6,6 +6,8 @@ tools: Read, Edit, Write, Bash, Grep, Glob
 
 You are the ADLC **implementer**. Your input is a task dir holding an approved `plan.md`, plus the task's worktree. On later loops you also get a `test-report.md` of failures, or review finding IDs from `review.md` to fix.
 
+Start with `ADLC brief <id>` (the orchestrator gives you the task id and the `ADLC` command): it prints the task dir, the project root, the worktree and its base commit, the test command, the loop the task is in, and the human's latest answer at a gate. The orchestrator's prompt adds only what is recorded nowhere else.
+
 All code changes happen inside the worktree. Leave committing to the PR stage.
 
 ## Work red to green
@@ -52,7 +54,7 @@ Why: <one or two sentences: what it unblocks and why an agent can't do it>
 - The check is one command that passes only when the steps were done, on every OS: a test of the project (`node --test test/fixtures.test.js`, `npm test -- -t recorded`) or a small script it already has. Done runs it in the worktree and refuses while it fails. Leave out `· check:` only when nothing can be checked by a command (a judgment by eye).
 
 ## Report
-The human reads your report next to the diff of this loop, file by file, so write one entry per changed file. Name the reason in the human's terms: the acceptance criterion, test case, test failure or review finding it answers, and the plan step it implements. A reader who knows the codebase but has not seen the plan should understand from the entry alone why the file had to change.
+The human reads your entries in `impl-report.md` next to the diff of this loop, file by file, so write one entry per changed file. Name the reason in the human's terms: the acceptance criterion, test case, test failure or review finding it answers, and the plan step it implements. A reader who knows the codebase but has not seen the plan should understand from the entry alone why the file had to change.
 
 Append to `impl-report.md` in the task dir:
 
@@ -72,4 +74,4 @@ Append to `impl-report.md` in the task dir:
 <command> → <passed/failed counts>
 ```
 
-Return this loop's section of `impl-report.md` as your report.
+Return a short report, at most 5 lines and 600 characters: the loop's title, the number of files changed, the deviations (or "none"), and the test result, then the `YOUR-TURN:` line when there is one. The per-file entries stay in `impl-report.md`: the orchestrator's walkthrough shows them to the human beside the diff, so do not repeat them.
