@@ -3,6 +3,7 @@
 
 Serves index.html plus these endpoints, on 127.0.0.1 only:
   GET  /api/state                          all projects and their task states
+  GET  /static/<file>                      the page's scripts and styles (dashboard/static)
   GET  /api/events                         Server-Sent Events: "change" whenever any task file changes
   GET  /api/artifact?project=<path>&id=<T-001>&name=<plan.md>   one task artifact (text)
   POST /api/decide                         answer an open gate, through `adlc.py decide`
@@ -35,6 +36,9 @@ ARTIFACTS = {"task.md", "analysis.md", "plan.md", "impl-report.md", "walkthrough
              "review.md", "pr.md", "closeout.md", "changes.diff", "analysis-explained.md", "plan-explained.md",
              "review-explained.md", "pr-explained.md", "human-steps.md", "findings.md"}
 TASK_ID = re.compile(r"^T-\d+$")
+# the page's own files: dashboard/static/<name>.js|.css, a plain name only, so no path leads elsewhere
+STATIC_NAME = re.compile(r"^/static/([a-z][a-z0-9-]*\.(js|css))$")
+STATIC_TYPES = {"js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8"}
 ADLC = HERE.parent / "scripts" / "adlc.py"
 PR_CHECK_S = 120
 TOKEN = secrets.token_urlsafe(24)  # new on every start; only pages this server served know it
@@ -270,6 +274,9 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/index.html"):
             page = (HERE / "index.html").read_text(encoding="utf-8").replace("__JANUS_TOKEN__", TOKEN)
             return self.send(200, page, "text/html; charset=utf-8")
+        m = STATIC_NAME.match(u.path)
+        if m and (HERE / "static" / m.group(1)).is_file():
+            return self.send(200, (HERE / "static" / m.group(1)).read_bytes(), STATIC_TYPES[m.group(2)])
         if u.path == "/api/events":
             return self.stream_changes()
         if u.path == "/api/state":

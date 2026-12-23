@@ -154,11 +154,12 @@ plugins/janus/
   .claude-plugin/plugin.json
   skills/run/                       /janus:run: the dispatching orchestrator and gates (+ pr.md, intake-sources.md)
   skills/dashboard/                 /janus:dashboard
-  agents/                           analyst, planner, implementer, tester, reviewer, explainer, writer
+  agents/                           analyst, planner, implementer, author, tester, reviewer, explainer, writer
   hooks/hooks.json                  records tokens as agents finish and the session works; pauses a session's working tasks when it ends
   scripts/adlc.py                   state and metrics CLI, the only writer of .adlc/ state
   scripts/session_hook.py
-  dashboard/                        server.py + index.html
+  dashboard/                        server.py, index.html (the page shell)
+  dashboard/static/                 dashboard.css; core.js, render.js, docs.js, decide.js, live.js (loaded in that order)
 tests/                              the test suite
 .github/workflows/tests.yml         runs the tests on macOS, Linux and Windows
 ```
