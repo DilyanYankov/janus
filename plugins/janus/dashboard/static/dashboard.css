@@ -243,11 +243,12 @@ dialog.drawer { margin: 0 0 0 auto; padding: 0; height: 100vh; max-height: 100vh
   border: none; border-left: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary);
   box-shadow: -12px 0 40px rgba(0,0,0,0.18); }
 dialog.drawer::backdrop { background: rgba(0,0,0,0.30); }
-.drawer-in { display: grid; grid-template-rows: auto auto 1fr; height: 100%; }
+/* minmax(0, 1fr): a long unwrapped title or line must not widen the drawer past the screen */
+.drawer-in { display: grid; grid-template-rows: auto auto 1fr; grid-template-columns: minmax(0, 1fr); height: 100%; }
 .drawer-head { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid var(--border); }
 .drawer-head #docs-title .gist-inline { font-weight: 400; }
 .drawer-head #docs-title { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drawer-body { display: grid; grid-template-columns: 250px 1fr; min-height: 0; }
+.drawer-body { display: grid; grid-template-columns: 250px minmax(0, 1fr); min-height: 0; }
 #docs-nav { border-right: 1px solid var(--border); padding: 12px 10px; overflow-y: auto; background: var(--page); }
 #docs-nav .doc { display: block; width: 100%; text-align: left; border: 1px solid transparent; background: none;
   border-radius: 8px; padding: 7px 10px; margin-bottom: 2px; cursor: pointer; }
