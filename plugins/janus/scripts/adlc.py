@@ -38,7 +38,7 @@ except ImportError:  # Windows
     import msvcrt
 
 STAGES = ["intake", "analysis", "plan", "implement", "test", "review", "pr", "closeout"]
-DECISIONS = ["approve", "edit", "revise", "abort", "explain"]  # explain: re-explained, gate stays open
+DECISIONS = ["approve", "edit", "revise", "abort", "explain", "clarify"]  # explain, clarify: the gate stays open
 FINAL_STATUSES = ["done", "split", "aborted"]
 AGENTS = ["analyst", "planner", "implementer", "author", "tester", "reviewer", "explainer", "writer"]
 MODEL_ALIASES = ["opus", "sonnet", "haiku", "fable"]  # what the Agent tool's model parameter takes
@@ -476,6 +476,7 @@ def derive(root, tid):
         "test_failures": 0,
         "impl_loops": 0,
         "decisions": [],
+        "clarifications": [],     # the human's questions at a gate: n, stage, about (a follow-up id or ""), question
         "metrics": {},
         "summary": "",
         "branch": None,
@@ -542,6 +543,15 @@ def derive(root, tid):
             if ev.get("by") == "dashboard":
                 st["pending_decision"] = {"t": ev["t"], "stage": st["stage"], "decision": dec,
                                           "note": ev.get("note", ""), "answers": ev.get("answers", [])}
+            if dec == "clarify":  # a question about the gate, answered by an agent in clarify-<n>.md
+                n = len(st["clarifications"]) + 1
+                st["clarifications"].append({"n": n, "stage": st["stage"], "about": ev.get("about", ""),
+                                             "question": ev.get("note", ""), "t": ev["t"], "by": ev.get("by", "session")})
+                if ev.get("by") == "dashboard":
+                    st["pending_decision"].update({"n": n, "about": ev.get("about", "")})
+                last_t = t
+                st["updated_at"] = ev["t"]
+                continue  # the gate stays open and the wait clock keeps running
             if dec == "explain":
                 st["stages"][st["stage"]]["explanations"] = st["stages"][st["stage"]].get("explanations", 0) + 1
                 if st["gate"]:  # chosen once per gate: it is not offered again until the gate reopens
@@ -1363,6 +1373,13 @@ def cmd_decide(a):
             if not ok:
                 die(f"Not done yet: the check failed, so nothing was recorded.\n$ {gate['check']}\n{out}")
             check = {"cmd": gate["check"], "ok": True}
+        if decision == "clarify":
+            if not note:
+                die("A question needs its words: say what you want to know (--note).")
+            if a.about and a.about not in {f["id"] for f in gate.get("followups", [])}:
+                die(f"--about: {a.about} is not one of this gate's questions")
+        elif a.about:
+            die("--about belongs to clarify")
         if decision == "explain" and gate.get("kind") != "hard":
             die("Explain simpler is offered only at hard gates.")
         if decision == "explain" and gate.get("explained_at"):
@@ -1389,6 +1406,8 @@ def cmd_decide(a):
                 if f["id"] not in given:
                     answers.append({"id": f["id"], "answer": f["options"][f["recommended"]]["label"], "recommended": True})
         ev = {"ev": "decision", "decision": decision, "note": note, "by": a.by}
+        if decision == "clarify":
+            ev["about"] = a.about or ""
         if answers:
             ev["answers"] = answers
         if check:
@@ -1396,6 +1415,11 @@ def cmd_decide(a):
         append_event(root, a.id, ev)
         if decision in ("approve", "edit") and not your_turn and gate.get("artifact") and (answers or note):
             _settle(d / gate["artifact"], gate, answers, note, a.by)
+    if decision == "clarify":
+        n = len(derive(root, a.id)["clarifications"])
+        print(f"{a.id} decision: clarify #{n}" + (f" about {a.about}" if a.about else "")
+              + f"; the gate stays open. The answer goes to {d / f'clarify-{n}.md'} (janus:explainer, job: clarify).")
+        return
     if decision == "edit":
         print(f"{a.id} decision: edit ({gate['artifact']} was changed by the human; re-read it before going on)")
     else:
@@ -2297,6 +2321,10 @@ def cmd_brief(a):
         lines.append(f"source: {src['type']} {src.get('ref', '')} {src.get('url', '')}".rstrip())
     if st["pr_url"]:
         lines.append(f"PR: {st['pr_url']}")
+    asked = [c for c in st["clarifications"] if (d / f"clarify-{c['n']}.md").exists()]
+    if asked:
+        lines.append("clarifications (the human's questions, answered): " + ", ".join(
+            f"clarify-{c['n']}.md ({c['about'] or c['stage']})" for c in asked))
     if st["decisions"]:
         x = st["decisions"][-1]
         ans = "; ".join(f"{y['id']}: " + (", ".join(y["answer"]) if isinstance(y["answer"], list) else str(y["answer"]))
@@ -2456,6 +2484,7 @@ def main():
     s.add_argument("--by", choices=["session", "dashboard"], default="session")
     s.add_argument("--answers", help="JSON [{id, answer}]: the human's answers to the gate's follow-ups")
     s.add_argument("--expect-opened", help="refuse unless the open gate is the one opened at this time")
+    s.add_argument("--about", help="clarify: the follow-up question it is about (D1, Q2, …); none: the whole document")
     s.set_defaults(fn=cmd_decide)
 
     s = sub.add_parser("wait", help="dashboard decisions not picked up yet; waits for one if there is none")

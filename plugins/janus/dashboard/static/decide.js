@@ -50,7 +50,7 @@ function gateBar(t) {
   const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard", n = (g.followups || []).length;
   const busy = barSending.has(gateSig(t)) ? "disabled" : "";
   return `<div class="gate-bar"><div class="gq">${g.kind === "your-turn" ? "Your turn: " : ""}${esc(g.question || "Waiting on you")}
-      <small>${esc(nameOfTask(t))} · ${esc(nameOf(t, g.stage) || g.stage)} (${esc(gateKind(g.kind))})${n ? ` · ${n} follow-up question${n > 1 ? "s" : ""} with Approve` : ""}</small></div>
+      <small>${esc(nameOfTask(t))} · ${esc(nameOf(t, g.stage) || g.stage)} (${esc(gateKind(g.kind))})${n ? ` · <button type="button" class="link" data-gate-act="questions" data-k="${esc(key(t))}">${n} question${n > 1 ? "s" : ""}: read and ask about them</button>` : ""}${clarStatus(t)}</small></div>
     ${GATE_ACTIONS[kind].map(([d, label, cls]) => {
       const armed = d === "abort" && isArmed(t);
       return actionButton(t, d, armed ? `Abort ${esc(nameOfTask(t))}: click again` : label, cls + (armed ? " armed" : ""),
@@ -64,6 +64,7 @@ function gateBar(t) {
 async function barAct(t, act) {
   const sig = gateSig(t);
   if (barSending.has(sig)) return;
+  if (act === "questions") { openDecide(t, "questions"); return; }
   if (act === "revise" || (act === "approve" && (t.gate.followups || []).length)) { openDecide(t, act); return; }
   if (act === "abort" && !isArmed(t)) {
     barArmed = { sig, until: Date.now() + 5000 };
@@ -116,8 +117,24 @@ function syncDrawerDecide() {
   patch($("#docs-gate"), t ? gateBar(t) : "");
 }
 
-function followupsHtml(g) {
-  const fus = g.followups || [];
+// Questions the human asked at this gate (decide clarify) and the agent's answers (clarify-<n>.md, via the server)
+const gateClars = (t, about) => (t.clarifications || []).filter(c => t.gate && c.stage === t.gate.stage
+  && Date.parse(c.t) >= Date.parse(t.gate.opened) && (about === undefined || (c.about || "") === about));
+function clarStatus(t) {
+  const cs = gateClars(t), ready = cs.filter(c => c.answer).length;
+  return !cs.length ? "" : ` · ${cs.length} asked${ready < cs.length ? `, ${cs.length - ready} waiting for an answer` : ready ? ", answered" : ""}`;
+}
+function clarHtml(t, about) {
+  return gateClars(t, about).map(c => `<div class="clar-item"><div class="clar-q">You asked: ${esc(c.question)}</div>${c.answer
+    ? `<div class="clar-a md-body">${renderMarkdown(c.answer, [])}</div>`
+    : `<div class="clar-wait muted">Waiting for the answer…</div>`}</div>`).join("");
+}
+const askBox = (about, what) => `<details class="ask" data-about="${esc(about)}"><summary>Ask about ${esc(what)}</summary>
+  <textarea class="ask-text" placeholder="What would you like to know?" aria-label="Your question about ${esc(what)}"></textarea>
+  <button type="button" class="ask-send">Ask</button><span class="hint">The gate stays open; the answer appears here.</span></details>`;
+
+function followupsHtml(t) {
+  const g = t.gate, fus = g.followups || [];
   if (!fus.length) return "";
   const approve = g.kind === "hard" ? "Approve" : "Continue";
   return `<div class="followups" id="decide-fus"><div class="fh">Answer with ${approve}</div>${fus.map((f, i) => {
@@ -128,6 +145,8 @@ function followupsHtml(g) {
         <span>${esc(o.label)}${j === f.recommended ? `<span class="rec">Recommended</span>` : ""}${o.description ? `<span class="od">${esc(o.description)}</span>` : ""}</span></label>`).join("")}
       <label><input type="${type}" name="${name}" value="" data-other>
         <span>Other<input type="text" class="other-text" placeholder="Your answer" aria-label="${esc(f.id)}: your own answer"></span></label>
+      <div class="clar" data-clar="${esc(f.id)}">${clarHtml(t, f.id)}</div>
+      ${askBox(f.id, "this question")}
     </fieldset>`; }).join("")}</div>`;
 }
 
@@ -162,7 +181,8 @@ function openDecide(t, focus) {
       ${t.gist ? `<div class="gist-block">${esc(t.gist)}</div>` : ""}
       <div class="ques">${esc(g.question || "Decide this gate")}</div>
       ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
-      ${followupsHtml(g)}
+      ${followupsHtml(t)}
+      <div class="clar-doc"><div class="clar" data-clar="">${clarHtml(t, "")}</div>${askBox("", g.artifact ? "this document" : "this step")}</div>
       <div><textarea id="decide-note" placeholder="Note"></textarea><div class="hint">${esc((g.followups || []).length
         ? `For Revise: what should change (required). For ${g.kind === "hard" ? "Approve" : "Continue"}: anything the agents should know besides the answers above.`
         : NOTE_HINT[kind])}</div></div>
@@ -182,6 +202,7 @@ function focusDecide(focus) {
   }
   if (!focus) return;
   const fus = $("#decide-fus");
+  if (focus === "questions" && fus) { fus.scrollIntoView({ block: "nearest" }); return; }
   if (focus === "approve" && fus) {  // the follow-ups come first: bring them into view and onto the cursor
     fus.scrollIntoView({ block: "nearest" });
     fus.classList.remove("flash"); void fus.offsetWidth; fus.classList.add("flash");
@@ -208,6 +229,8 @@ $("#decide-form").addEventListener("click", async (e) => {
     openArtifact(deciding.project_path, deciding.id, read.dataset.read);
     return;
   }
+  const ask = e.target.closest(".ask-send");
+  if (ask && deciding) { askQuestion(ask.closest(".ask")); return; }
   const b = e.target.closest("[data-act]");
   if (!b || !deciding) return;
   const decision = b.dataset.act, note = $("#decide-note").value.trim(), out = $("#decide-result");
@@ -242,3 +265,34 @@ $("#decide-form").addEventListener("click", async (e) => {
     b.closest(".acts").querySelectorAll("button").forEach(x => x.disabled = false);
   }
 });
+
+// Ask about a question (or the whole document): recorded as decide clarify; the gate stays open, the
+// session has an agent answer it, and the answer shows under the question when it is written.
+async function askQuestion(box) {
+  const text = box.querySelector(".ask-text"), btn = box.querySelector(".ask-send"), q = text.value.trim();
+  if (!q) { text.focus(); return; }
+  btn.disabled = true;
+  try {
+    await post("/api/decide", { project: deciding.project_path, id: deciding.id, decision: "clarify", note: q,
+                                about: box.dataset.about, opened: deciding.gate.opened });
+    text.value = ""; box.open = false;
+    toast(`${nameOfTask(deciding)}: question sent. The answer appears under it.`, true);
+    await poll();
+  } catch (err) { toast(`${nameOfTask(deciding)}: ${err.message}`, false); }
+  finally { btn.disabled = false; }
+}
+// The dialog is built once when it opens; its questions' answers are kept in step on every render.
+let clarSeen = null;  // answers already shown, so a new one is announced once
+function syncClarifications() {
+  const all = DATA.projects.flatMap(p => p.tasks);
+  const now = new Set(all.flatMap(t => (t.clarifications || []).filter(c => c.answer).map(c => key(t) + "#" + c.n)));
+  if (clarSeen) for (const k of now) if (!clarSeen.has(k)) {
+    const t = findTask(k.split("#")[0]);
+    if (t) toast(`${nameOfTask(t)}: your question is answered.`, true);
+  }
+  clarSeen = now;
+  if (!$("#decide").open || !deciding) return;
+  const t = findTask(key(deciding));
+  if (!t || !t.gate) return;
+  document.querySelectorAll("#decide .clar[data-clar]").forEach(el => patch(el, clarHtml(t, el.dataset.clar)));
+}

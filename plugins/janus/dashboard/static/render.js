@@ -6,7 +6,7 @@
 // A decision made in the dashboard that no session has picked up after a while: nothing acts on it until a
 // session's `adlc.py wait` hears it, so the page says so instead of letting it look heard.
 const UNHEARD_S = 20;
-const UNHEARD_LABELS = { approve: "Approved", revise: "Sent back for revision", abort: "Aborted", hold: "Put on hold", resume: "Resumed" };
+const UNHEARD_LABELS = { clarify: "Question asked", approve: "Approved", revise: "Sent back for revision", abort: "Aborted", hold: "Put on hold", resume: "Resumed" };
 function unheard(t) {
   const pd = t.pending_decision;
   if (!pd || !UNHEARD_LABELS[pd.decision] || FINAL.has(t.status)) return null;
@@ -446,6 +446,7 @@ function render() {
         ${stageTimeChart(avg, "agg", "Average time per stage across finished tasks")}</div>`);
   } else patch($("#agg"), "");
   if ($("#docs").open) syncDrawerDecide();
+  syncClarifications();
 }
 
 // Under Needs you: the gates whose explanation an agent is writing, so they do not seem to have gone.

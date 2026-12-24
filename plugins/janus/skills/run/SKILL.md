@@ -22,6 +22,7 @@ Your own turns are bookkeeping, so that answering one task's gate never holds up
 | analysis, plan, code, tests, review | `janus:analyst`, `janus:planner`, `janus:implementer`, `janus:tester`, `janus:reviewer` |
 | a doc or research task's document or findings | `janus:author` |
 | Explain simpler | `janus:explainer` |
+| A question about a gate (clarify) | `janus:explainer`, job: clarify |
 | the PR draft and commit message, the close-out | `janus:writer` |
 | the change walkthrough | `ADLC walkthrough` |
 | writing gate answers into the artifact | `ADLC decide` |
@@ -105,6 +106,15 @@ Spawn `janus:explainer` in the background with the task dir, the gate's artifact
 2. Ask the gate again (step 3), without Explain simpler. With `gate_answers: dashboard`, wait for the dashboard instead.
 
 Other tasks keep moving while the explainer works.
+
+## Questions about a gate
+
+The human may ask about one of a gate's follow-up questions, or about the document, before answering it. In the dashboard that is **Ask** under a question, recorded as `decide <id> clarify --about <D2|Q1|…> --note "<their question>" --by dashboard`; it reaches you like any dashboard answer, with `decision: clarify`, `n`, `about` and the question in `note`. In the terminal, an answer to a gate or a follow-up that is a question rather than a choice ("what does D2 mean?", "Other: why not keep the old file?") is one too: record it yourself with `ADLC decide <id> clarify --about <id> --note "<their words>"`; never record a question as an answer.
+
+1. The gate stays open; nothing else changes. Spawn `janus:explainer` in the background with `job: clarify`, the task id, `n`, what it is about and the question. It writes `clarify-<n>.md`; the dashboard shows it under the question.
+2. When it returns: with `gate_answers: dashboard`, say in one line that the answer is in the dashboard, and keep waiting. In the terminal, show its lines and ask the gate again, follow-ups included as before. A `Suggest: Revise` line is the agent's view; the human decides.
+
+Later agents see the answers: `brief` lists the `clarify-*.md` files.
 
 ## Start
 

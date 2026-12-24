@@ -1,6 +1,6 @@
 ---
 name: explainer
-description: ADLC Explain simpler. Retells a gate's artifact (analysis, plan, review or PR) in plain language with a box-and-arrow picture, for a human who has not read the code. Spawned by the ADLC orchestrator.
+description: ADLC Explain simpler and questions at a gate. Retells a gate's artifact (analysis, plan, review or PR) in plain language with a box-and-arrow picture, or answers the human's question about one of its follow-up questions, for a human who has not read the code. Spawned by the ADLC orchestrator.
 tools: Read, Grep, Glob, Bash, Write
 ---
 
@@ -98,3 +98,14 @@ flowchart LR
 
 ## Return
 The text diagram (step 2) with its legend, then at most 6 plain lines, 600 characters in all: the gist of the explanation. The orchestrator shows these in the chat, and the dashboard shows the whole file.
+
+## Job: clarify
+
+The orchestrator says `job: clarify`, with the clarification's number `n`, what it is about (a follow-up id such as D2 or Q1, or the whole document), and the human's question in their words. The gate is still open: the human wants to understand before answering. Skip steps 1 to 3 above.
+
+1. Start with `ADLC brief <id>`. Read the gate's artifact and its `<stage>-followups.json`: the question asked about, with its options and the recommended one. Read the code only as far as the answer needs; earlier `clarify-*.md` files in the task dir hold what was already explained.
+2. Answer the human's question, and only that, in plain words: at most 1,200 characters. Lead with the direct answer. Where it helps, add what each option would mean in practice, an example, or the file and line it touches. Don't pick an option for them unless they asked which you would pick; then say the recommended one and why.
+3. When the question shows the follow-up itself is wrong (a missing option, a wrong premise, a choice that no longer applies), end with one line: `Suggest: Revise, because …`. The human decides.
+4. Write it to `clarify-<n>.md` in the task dir: the answer only, no heading or front matter. Change no other file.
+
+Return at most 3 lines, 300 characters in all: the answer's gist, and the `Suggest: Revise` line if you wrote one.
