@@ -159,6 +159,19 @@ class Server(JanusTest):
         self.assertTrue(gists[long].endswith("…") and len(gists[long]) <= 200, gists[long])
         self.assertEqual(gists[bare], "")
 
+    def test_manual_steps_reach_the_page_also_for_older_state(self):
+        tid = self.new_task("Record fixtures")
+        self.ok("stage", tid, "test")
+        self.ok("hold", tid, "--human-test", "Play the alert on a phone")
+        f = self.task_dir(tid) / "state.json"
+        st = json.loads(f.read_text(encoding="utf-8"))
+        del st["manual"]  # as written by an adlc.py from before manual steps were kept
+        f.write_text(json.dumps(st), encoding="utf-8")
+        tasks = {t["id"]: t for p in json.loads(self.request("GET", "/api/state")[1])["projects"]
+                 if p["path"] == str(self.project) for t in p["tasks"]}
+        self.assertEqual([(m["kind"], m["stage"], m["what"]) for m in tasks[tid]["manual"]],
+                         [("human-test", "test", "Play the alert on a phone")])
+
     def test_a_foreign_host_name_is_refused(self):
         self.assertEqual(self.request("GET", "/api/state", host="evil.example:80")[0], 403)
 

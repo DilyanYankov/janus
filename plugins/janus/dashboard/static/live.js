@@ -38,7 +38,9 @@ document.addEventListener("mousemove", (e) => {
       ${gk === "hard" ? `<div class="k"><span>Gate after this stage</span><span>you decide</span></div>` : ""}
       <div class="k"><span>Agent working</span><span>${dur(st.work)}</span></div>
       <div class="k"><span>Visits</span><span>${st.visits}</span></div>
-      <div class="k"><span>Revisions</span><span>${st.revisions}</span></div>`;
+      <div class="k"><span>Revisions</span><span>${st.revisions}</span></div>
+      ${manualIn(t, s).map(m => `<div class="k you"><span>${MANUAL_KIND[m.kind] || m.kind}${m.what ? ": " + esc(m.what.length > 60 ? m.what.slice(0, 59) + "…" : m.what) : ""}</span>
+        <span>${m.to ? dur(manualSecs(m)) + (m.outcome && m.outcome !== "done" ? " · " + esc(m.outcome) : "") : "now · " + dur(manualSecs(m))}</span></div>`).join("")}`;
   } else {
     html = `<b>${el.dataset.name}</b>
       <div class="k"><span>Agent working</span><span>${dur(+el.dataset.w)}</span></div>`;

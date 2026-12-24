@@ -638,7 +638,39 @@ def derive(root, tid):
         tok["new"] = _new(tok)
         st["tokens"] = tok
     st["label"] = source_label(st["source"])
+    st["manual"] = manual_steps(events)
     return st
+
+
+def manual_steps(events):
+    """The work a person did by hand, oldest first: each your-turn gate (steps only they can do) and each
+    hold for a human test, with its stage, what was asked, when it began and ended (None while open) and,
+    for a your-turn gate, how it ended (done | couldn't | aborted)."""
+    out, stage, turn, test = [], None, None, None
+    for ev in events:
+        kind = ev.get("ev")
+        if kind == "stage" or (kind == "pause" and ev.get("stage")):
+            stage = ev["stage"]
+        elif kind == "await" and ev.get("gate") == "your-turn":
+            turn = {"kind": "your-turn", "stage": stage, "what": ev.get("question", ""),
+                    "from": ev["t"], "to": None, "outcome": None}
+            out.append(turn)
+        elif kind == "decision" and turn and ev.get("decision") != "explain":
+            turn["to"] = ev["t"]
+            turn["outcome"] = {"approve": "done", "revise": "couldn't", "abort": "aborted"}.get(ev["decision"], ev["decision"])
+            turn = None
+        elif kind == "hold" and ev.get("kind") == "human-test":
+            test = {"kind": "human-test", "stage": stage, "what": ev.get("note", ""),
+                    "from": ev["t"], "to": None, "outcome": None}
+            out.append(test)
+        elif kind == "release" and test:
+            test["to"], test["outcome"], test = ev["t"], "done", None
+        elif kind == "status" and ev.get("status") in ("aborted", "done"):
+            for x in (turn, test):
+                if x and not x["to"]:
+                    x["to"], x["outcome"] = ev["t"], "aborted" if ev["status"] == "aborted" else "done"
+            turn = test = None
+    return out
 
 
 def _pr_problem(pr):
