@@ -84,6 +84,48 @@ class YourTurn(JanusTest):
         self.assertNotEqual(self.state(tid)["decisions"][-1]["decision"], "edit")
 
 
+class ByHand(JanusTest):
+    """Each piece of work a person did by hand stays in the task's state, for the dashboard to mark."""
+    open_turn = YourTurn.open_turn
+
+    def test_a_your_turn_gate_is_kept_with_its_stage_time_and_outcome(self):
+        tid = self.new_task()
+        self.open_turn(tid)
+        self.assertEqual(self.state(tid)["manual"], [{"kind": "your-turn", "stage": "implement", "what": "Record the fixtures",
+                                                      "from": self.clock.now(), "to": None, "outcome": None}])
+        start = self.clock.now()
+        self.clock.advance(600)
+        self.ok("decide", tid, "revise", "--note", "the recorder needs a login I don't have")
+        self.clock.advance(60)
+        self.ok("your-turn", tid, "--title", "Record with the shared login")
+        self.clock.advance(300)
+        self.ok("decide", tid, "approve")
+        m = self.state(tid)["manual"]
+        self.assertEqual([(x["what"], x["from"], x["outcome"]) for x in m],
+                         [("Record the fixtures", start, "couldn't"), ("Record with the shared login", m[1]["from"], "done")])
+        self.assertTrue(all(x["to"] for x in m))
+
+    def test_a_hold_for_a_human_test_is_kept_too(self):
+        tid = self.new_task()
+        self.ok("stage", tid, "test")
+        self.ok("hold", tid, "--human-test", "Play the alert on a phone")
+        m = self.state(tid)["manual"]
+        self.assertEqual([(x["kind"], x["stage"], x["what"], x["to"]) for x in m],
+                         [("human-test", "test", "Play the alert on a phone", None)])
+        self.clock.advance(900)
+        self.ok("release", tid)
+        m = self.state(tid)["manual"]
+        self.assertEqual((m[0]["outcome"], m[0]["to"]), ("done", self.clock.now()))
+
+    def test_other_holds_and_gates_are_not_by_hand(self):
+        tid = self.new_task()
+        self.at_gate(tid, "plan")
+        self.ok("decide", tid, "approve")
+        self.ok("hold", tid, "--reason", "waiting for a decision upstairs")
+        self.ok("release", tid)
+        self.assertEqual(self.state(tid)["manual"], [])
+
+
 class InTheWorktree(JanusTest):
     use_git = True
 

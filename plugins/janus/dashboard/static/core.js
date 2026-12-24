@@ -42,6 +42,13 @@ const labelOf = (t) => !t?.source?.ref ? "" : t.source.type === "github" && /^\d
   : t.source.type === "jira" ? String(t.source.ref) : "";
 const nameOfTask = (t) => labelOf(t) || t.id;                                       // short: toasts, buttons
 const fullName = (t) => labelOf(t) ? `${labelOf(t)} · ${t.id}` : t.id;              // with its T-number: titles
+// Work a person does by hand: a your-turn gate (steps only they can do) or a hold for a test only they can do.
+// t.manual (adlc.py) keeps each one with its stage, what was asked, from/to and how it ended.
+const MANUAL_KIND = { "your-turn": "Your turn", "human-test": "Your test" };
+const manualNow = (t) => t.status === "awaiting-human" && t.gate?.kind === "your-turn" ? "your-turn"
+  : t.status === "on-hold" && t.hold?.kind === "human-test" ? "human-test" : null;
+const manualIn = (t, s) => (t.manual || []).filter(m => m.stage === s);
+const manualSecs = (m) => Math.max(0, ((m.to ? Date.parse(m.to) : Date.now()) - Date.parse(m.from)) / 1000);
 const taskById = (t, id) => DATA.projects.flatMap(p => p.tasks).find(x => x.project_path === t.project_path && x.id === id);
 const nameOfId = (t, id) => { const x = taskById(t, id); return x ? nameOfTask(x) : id; };  // a parent, child or held-on task
 

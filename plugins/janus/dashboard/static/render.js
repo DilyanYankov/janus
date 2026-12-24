@@ -37,8 +37,8 @@ function prInfo(t) {
 }
 
 function statusLabel(t) {
-  if (t.status === "awaiting-human" && t.gate?.kind === "your-turn")
-    return `<span class="status"><span class="dot" style="background:var(--warning)"></span>Your turn</span>`;
+  const you = manualNow(t);
+  if (you) return `<span class="status"><span class="dot you" style="background:var(--warning)"></span>${you === "your-turn" ? "Your turn" : "Needs your test"}</span>`;
   const x = explaining(t);
   if (x) return `<span class="status"><span class="dot" style="background:${x.picked ? "var(--series-1)" : "var(--warning)"}"></span>${
     x.picked ? "Agent explaining" : "Explanation not started"}</span>`;
@@ -78,12 +78,14 @@ function pipeline(t) {
     if (t.stages[s].inherited) cls += " inherited";
     else if (t.status === "done" || (i < cur)) cls += " done";
     else if (i === cur) cls += t.status === "aborted" ? " cur-stop"
+      : manualNow(t) ? " cur-you"
       : t.status === "paused" ? " cur-paused"
       : t.status === "on-hold" ? " cur-hold"
       : explaining(t)?.picked ? " cur-work"
       : (t.status === "awaiting-human" || t.status === "blocked" || prInfo(t)?.needsYou) ? " cur-wait"
       : t.status === "awaiting-merge" ? " cur-paused"
       : FINAL.has(t.status) ? " done" : " cur-work";
+    if (manualIn(t, s).length) cls += " manual";  // a person worked by hand in this stage: marked for good
     const gates = GATES[t.project_path] || {};
     if (i < STAGES.length - 1 && gates[s] === "hard") {
       cls += " gate";
@@ -138,6 +140,7 @@ function detail(t) {
         <dt>Agent time</dt><dd>${dur(work)}</dd>
         ${held > 0 ? `<dt>On hold</dt><dd>${dur(held)}</dd>` : ""}
         <dt>Cost</dt><dd${t.tokens ? ` title="${esc(costTip(currencyOf(t), tokenTip(t.tokens)))}"` : ""}>${t.tokens ? `${money(t.tokens.usd, currencyOf(t), t.tokens.unpriced)} · <span class="muted">${tok(t.tokens.new)} new tokens, ${tok(t.tokens.cache_read)} cached, ${t.tokens.runs} agent run${t.tokens.runs === 1 ? "" : "s"}</span>` : '<span class="muted">none recorded</span>'}</dd>
+        ${(t.manual || []).length ? `<dt>By hand</dt><dd>${t.manual.map(m => `<span title="${esc(m.what)}">${MANUAL_KIND[m.kind] || m.kind} at ${esc(nameOf(t, m.stage) || "intake")} · ${dur(manualSecs(m))}${m.to ? (m.outcome && m.outcome !== "done" ? ` · ${esc(m.outcome)}` : "") : " so far"}</span>`).join("<br>")}</dd>` : ""}
         <dt>Implementation loops</dt><dd>${t.impl_loops}</dd>
         <dt>Test runs</dt><dd>${t.test_runs} (${t.test_failures} failed)</dd>
         <dt>Revisions</dt><dd>${revisions(t)}</dd>
@@ -167,7 +170,7 @@ function holdInfo(t) {
     const where = !dep ? on : ready ? `${on} is ${dep.status}` : `${on} (${nameOf(dep, dep.stage) || "not started"})`;
     return { text: ready ? `${where}: ready to resume` : `Waiting on ${where}`, note: h.note, ready, needsYou: ready, h };
   }
-  if (h.kind === "human-test") return { text: "Needs a human test", note: h.note, ready: false, needsYou: true, h };
+  if (h.kind === "human-test") return { text: "Needs your test", note: h.note, ready: false, needsYou: true, h };
   return { text: "On hold", note: h.note, ready: false, needsYou: false, h };
 }
 function holdBar(t) {

@@ -204,6 +204,31 @@ def task_document(st):
     return f if base in f.parents else None
 
 
+_adlc_mod, _manual_cache = None, {}
+
+
+def manual_of(d):
+    """The task's manual steps (adlc.manual_steps) for a state.json written before adlc.py recorded them:
+    read from its events, which adlc.py alone writes; cached until events.jsonl changes."""
+    global _adlc_mod
+    f = d / "events.jsonl"
+    try:
+        mtime = f.stat().st_mtime
+    except OSError:
+        return []
+    hit = _manual_cache.get(f)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    if _adlc_mod is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("janus_adlc", ADLC)
+        _adlc_mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(_adlc_mod)
+    steps = _adlc_mod.manual_steps(_adlc_mod.read_events(d))
+    _manual_cache[f] = (mtime, steps)
+    return steps
+
+
 def state():
     projects = []
     for p in registry():
@@ -228,6 +253,8 @@ def state():
                                          "mtime": f.stat().st_mtime})
                     st["artifacts"] = [x["name"] for x in docs]
                     st["gist"] = task_gist(d)
+                    if "manual" not in st:
+                        st["manual"] = manual_of(d)
                     st["docs"] = docs
                     tasks.append(st)
         gates, currency = dict(DEFAULT_GATES), dict(DEFAULT_CURRENCY)
