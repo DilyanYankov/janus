@@ -23,6 +23,10 @@ document.addEventListener("click", async (e) => {
   if (row) { const k = row.dataset.open; open.has(k) ? open.delete(k) : open.add(k); render(); }
 });
 $("#proj").addEventListener("change", render);
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("[data-all-projects]")) return;
+  $("#proj").value = ""; render();
+});
 $("#fin").addEventListener("change", render);
 
 const tip = $("#tip");

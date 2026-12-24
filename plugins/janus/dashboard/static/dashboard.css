@@ -333,3 +333,7 @@ pre .hunk { color: var(--text-secondary); display: block; }
 .docs-strip button:hover { background: var(--hover); }
 .empty { padding: 40px; text-align: center; color: var(--text-secondary); }
 .empty code { background: var(--hover); padding: 1px 5px; border-radius: 4px; }
+
+/* gates waiting in projects the picker hides */
+.elsewhere { font-size: 13px; margin: 6px 0 10px; }
+.elsewhere button.link { background: none; border: none; padding: 0; color: var(--brand); text-decoration: underline; cursor: pointer; font: inherit; }
