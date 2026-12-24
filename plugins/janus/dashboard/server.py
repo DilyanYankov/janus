@@ -42,7 +42,7 @@ STATIC_TYPES = {"js": "text/javascript; charset=utf-8", "css": "text/css; charse
 ADLC = HERE.parent / "scripts" / "adlc.py"
 PR_CHECK_S = 120
 TOKEN = secrets.token_urlsafe(24)  # new on every start; only pages this server served know it
-DASHBOARD_DECISIONS = {"approve", "revise", "abort", "explain"}
+DASHBOARD_DECISIONS = {"approve", "revise", "abort", "explain", "clarify"}
 # pipeline order and the label each artifact gets in the viewer
 # "document" is a doc task's document, read from its worktree (state.json names it)
 DOC_ORDER = ["task.md", "analysis.md", "analysis-explained.md", "plan.md", "plan-explained.md", "document", "findings.md",
@@ -205,6 +205,7 @@ def task_document(st):
 
 
 _adlc_mod, _manual_cache = None, {}
+CLARIFY_MAX = 6000  # an answer is a few sentences; this only guards the page against a runaway file
 
 
 def manual_of(d):
@@ -255,6 +256,11 @@ def state():
                     st["gist"] = task_gist(d)
                     if "manual" not in st:
                         st["manual"] = manual_of(d)
+                    for c in st.get("clarifications") or []:  # the answers, written by an agent in clarify-<n>.md
+                        cf = d / f"clarify-{c['n']}.md"
+                        if cf.exists():
+                            c["answer"] = cf.read_text(errors="replace", encoding="utf-8")[:CLARIFY_MAX]
+                            c["answered_at"] = cf.stat().st_mtime
                     st["docs"] = docs
                     tasks.append(st)
         gates, currency = dict(DEFAULT_GATES), dict(DEFAULT_CURRENCY)
@@ -384,12 +390,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.hold(reply, route, project, tid, q, note)
         if decision not in DASHBOARD_DECISIONS:
             return reply(400, error="unknown decision")
+        if decision == "clarify" and not note:
+            return reply(400, error="Say what you want to know.")
         if decision == "revise" and not note:
             return reply(400, error="Say what should change: Revise needs feedback.")
         cmd = [sys.executable, str(ADLC), "--project", project, "decide", tid, decision,
                "--note", note, "--by", "dashboard"]
         if opened:
             cmd += ["--expect-opened", str(opened)]
+        if decision == "clarify" and q.get("about"):
+            cmd += ["--about", str(q["about"])]  # adlc.py checks it is one of the gate's questions
         answers = q.get("answers")
         if decision == "approve" and answers:
             if not isinstance(answers, list):

@@ -172,6 +172,20 @@ class Server(JanusTest):
         self.assertEqual([(m["kind"], m["stage"], m["what"]) for m in tasks[tid]["manual"]],
                          [("human-test", "test", "Play the alert on a phone")])
 
+    def test_a_question_from_the_page_and_its_answer(self):
+        tid = self.new_task("Plan with a decision")
+        self.at_gate(tid, "plan", artifact="plan.md", followups=[{"id": "D1", "question": "Which file?", "recommended": 0,
+                                                                   "options": [{"label": "New"}, {"label": "Old"}]}])
+        self.assertEqual(self.decide(tid, "clarify")[0], 400, "a question needs its words")
+        self.assertEqual(self.decide(tid, "clarify", note="Why new?", about="D9")[0], 409, "and a real follow-up (adlc.py refuses)")
+        self.assertEqual(self.decide(tid, "clarify", note="Why new?", about="D1")[0], 200)
+        self.write(tid, "clarify-1.md", "Because the old one is shared.\n")
+        tasks = {t["id"]: t for p in json.loads(self.request("GET", "/api/state")[1])["projects"]
+                 if p["path"] == str(self.project) for t in p["tasks"]}
+        c = tasks[tid]["clarifications"]
+        self.assertEqual([(x["about"], x["question"], x["answer"]) for x in c], [("D1", "Why new?", "Because the old one is shared.\n")])
+        self.assertEqual(tasks[tid]["status"], "awaiting-human", "the gate stays open")
+
     def test_a_foreign_host_name_is_refused(self):
         self.assertEqual(self.request("GET", "/api/state", host="evil.example:80")[0], 403)
 
