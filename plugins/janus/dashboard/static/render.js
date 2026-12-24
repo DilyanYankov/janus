@@ -348,6 +348,9 @@ function visibleTasks() {
     .map(p => ({ ...p, tasks: p.tasks.filter(t => fin || !FINAL.has(t.status)) }));
 }
 
+// Gates waiting in projects the picker hides: said, so none is missed, with a way to see them
+const elsewhereNote = (n) => n ? `<div class="elsewhere muted">${n} more waiting on you in other projects · <button class="link" data-all-projects>Show all projects</button></div>` : "";
+
 // The logo's doors stand open while a gate waits on you, in the header, the bar and the tab icon.
 let markShown = "#jmark";
 function setMark(id) {
@@ -359,15 +362,19 @@ function setMark(id) {
   return id;
 }
 
+const needsYou = (t) => !FINAL.has(t.status) && (((t.status === "awaiting-human" || t.status === "blocked") && !explaining(t)?.picked)
+  || holdInfo(t)?.needsYou || prInfo(t)?.needsYou);
+
 function render() {
-  const all = DATA.projects.flatMap(p => p.tasks);
+  // everything below follows the project picker; only the logo and the note on other projects look at all of them
+  const pf = $("#proj").value;
+  const all = DATA.projects.filter(p => !pf || p.path === pf).flatMap(p => p.tasks);
   const inflight = all.filter(t => !FINAL.has(t.status));
-  const needs = inflight.filter(t => ((t.status === "awaiting-human" || t.status === "blocked") && !explaining(t)?.picked)
-      || holdInfo(t)?.needsYou || prInfo(t)?.needsYou)
-    .sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
+  const needs = inflight.filter(needsYou).sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
+  const elsewhere = pf ? DATA.projects.filter(p => p.path !== pf).flatMap(p => p.tasks).filter(needsYou).length : 0;
   const paused = inflight.filter(t => t.status === "paused").length;
   const onHold = inflight.filter(t => t.status === "on-hold").length;
-  const mark = setMark(needs.length ? "#jmark-open" : "#jmark");
+  const mark = setMark(needs.length || elsewhere ? "#jmark-open" : "#jmark");  // the tab icon calls you to any open gate
   const weekAgo = Date.now() - 7 * 86400e3;
   const finished = all.filter(t => t.status === "done" && !(t.children || []).length);  // split parents carry no work of their own
   const doneWeek = finished.filter(t => Date.parse(t.finished_at) >= weekAgo);
@@ -403,9 +410,9 @@ function render() {
   // The Temple of Janus: its doors stood open in war and were closed in peace.
   patch($("#needs"), !needs.length
     ? (inflight.length ? `<div class="card closed" style="margin-top:16px"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 21V9a8 8 0 0 1 16 0v12h-2V9a6 6 0 0 0-5-5.9V21h-2V3.1A6 6 0 0 0 6 9v12z"/></svg>
-        <span><b style="font-family:var(--display);letter-spacing:.04em">The gates are closed.</b> Nothing is waiting on you; the agents are at work.</span></div>` : "")
-      + explainingNote(inflight)
-    : `<h2>Needs you · the gates are open</h2><div class="card list needs">` + needs.map(t =>
+        <span><b style="font-family:var(--display);letter-spacing:.04em">The gates are closed.</b> Nothing is waiting on you${pf ? " here" : ""}; the agents are at work.</span></div>` : "")
+      + explainingNote(inflight) + elsewhereNote(elsewhere)
+    : `<h2>Needs you · the gates are open</h2>` + elsewhereNote(elsewhere) + `<div class="card list needs">` + needs.map(t =>
     `<div class="row" data-open="${esc(key(t))}">
       <span class="badge warn" aria-label="${holdInfo(t) ? "Waiting on you to resume it" : "Needs your decision"}">!</span>
       <div style="min-width:0"><div class="title">${esc(t.title)}</div>${gistLine(t)}<div class="sub">${esc(t.project)} · ${esc(fullName(t))} · ${nameOf(t, t.stage)} ${t.gate?.kind ? "(" + esc(gateKind(t.gate.kind)) + ")" : ""}</div></div>
