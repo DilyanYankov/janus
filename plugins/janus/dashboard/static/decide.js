@@ -114,7 +114,7 @@ async function post(path, data) {  // the dashboard's writes: answers, holds and
 // armed Abort, a focused button and a sending state as they are, so it needs no guard of its own.
 function syncDrawerDecide() {
   const t = viewer.t && findTask(key(viewer.t));
-  patch($("#docs-gate"), t ? gateBar(t) : "");
+  patch($("#docs-gate"), t ? gateBar(t) || answeredBar(t) : "");
 }
 
 // Questions the human asked at this gate (decide clarify) and the agent's answers (clarify-<n>.md, via the server)
@@ -183,16 +183,34 @@ function openDecide(t, focus) {
       ${g.artifact ? `<div><button type="button" data-read="${esc(g.artifact)}">Read ${esc(g.artifact)}</button></div>` : ""}
       ${followupsHtml(t)}
       <div class="clar-doc"><div class="clar" data-clar="">${clarHtml(t, "")}</div>${askBox("", g.artifact ? "this document" : "this step")}</div>
-      <div><textarea id="decide-note" placeholder="Note"></textarea><div class="hint">${esc((g.followups || []).length
-        ? `For Revise: what should change (required). For ${g.kind === "hard" ? "Approve" : "Continue"}: anything the agents should know besides the answers above.`
-        : NOTE_HINT[kind])}</div></div>
+      <div><textarea id="decide-note" placeholder="Note"></textarea><div class="hint" id="decide-hint">${esc(noteHint(t, focus === "revise" ? "revise" : null))}</div></div>
       <div class="result" id="decide-result" hidden></div>
-      <div class="acts">${GATE_ACTIONS[kind].map(([d, label, cls]) =>
-        actionButton(t, d, label, cls, `data-act="${d}"`)).join("")}
-        <span class="spacer"></span><button type="submit" value="cancel">Cancel</button></div>`;
+      <div class="acts">${actsHtml(t, focus === "revise" ? "revise" : null)}</div>`;
+  } else if (focus) {  // reopened on another answer
+    $("#decide .acts").innerHTML = actsHtml(t, focus === "revise" ? "revise" : null);
+    $("#decide-hint").textContent = noteHint(t, focus === "revise" ? "revise" : null);
   }
   if (!$("#decide").open) $("#decide").showModal();
   focusDecide(focus || (same ? null : "approve"));
+}
+
+// The dialog's answers. Opened from Can't do it or Revise, it commits to that answer: it alone is shown, as the
+// main button, so the green Done or Approve can't be clicked by habit after writing the reason. "Choose another
+// answer" brings the others back.
+function noteHint(t, commit) {
+  const g = t.gate, kind = GATE_ACTIONS[g.kind] ? g.kind : "hard";
+  if (commit === "revise") return g.kind === "your-turn" ? "What stopped you (required): what you did, and what happened."
+    : "What should change (required).";
+  return (g.followups || []).length
+    ? `For Revise: what should change (required). For ${g.kind === "hard" ? "Approve" : "Continue"}: anything the agents should know besides the answers above.`
+    : NOTE_HINT[kind];
+}
+function actsHtml(t, commit) {
+  const kind = GATE_ACTIONS[t.gate.kind] ? t.gate.kind : "hard";
+  const shown = commit ? GATE_ACTIONS[kind].filter(([d]) => d === commit) : GATE_ACTIONS[kind];
+  return shown.map(([d, label, cls]) => actionButton(t, d, commit ? `Send: ${label}` : label, commit ? "primary" : cls, `data-act="${d}"`)).join("")
+    + (commit ? `<button type="button" class="link" data-all-answers>Choose another answer</button>` : "")
+    + `<span class="spacer"></span><button type="submit" value="cancel">Cancel</button>`;
 }
 
 function focusDecide(focus) {
@@ -228,6 +246,9 @@ $("#decide-form").addEventListener("click", async (e) => {
     $("#decide").close();
     openArtifact(deciding.project_path, deciding.id, read.dataset.read);
     return;
+  }
+  if (e.target.closest("[data-all-answers]") && deciding) {
+    $("#decide .acts").innerHTML = actsHtml(deciding, null); $("#decide-hint").textContent = noteHint(deciding, null); return;
   }
   const ask = e.target.closest(".ask-send");
   if (ask && deciding) { askQuestion(ask.closest(".ask")); return; }
@@ -295,4 +316,18 @@ function syncClarifications() {
   const t = findTask(key(deciding));
   if (!t || !t.gate) return;
   document.querySelectorAll("#decide .clar[data-clar]").forEach(el => patch(el, clarHtml(t, el.dataset.clar)));
+}
+
+// Once a gate is answered its bar goes; this says how it was answered, so a drawer left open on the steps
+// or the plan does not look as if it still waits. A your-turn gate's answers keep their own names.
+function answeredBar(t) {
+  if (!t || (t.status === "awaiting-human" && t.gate)) return "";
+  const x = [...(t.decisions || [])].reverse().find(d => d.decision !== "explain" && d.decision !== "clarify");
+  if (!x) return "";
+  const turn = (t.manual || []).some(m => m.kind === "your-turn" && m.to === x.t);
+  const what = (turn ? { approve: "Done", revise: "Can't do it", abort: "Aborted" }
+    : { approve: "Approved", edit: "Approved with your edits", revise: "Sent back for revision", abort: "Aborted" })[x.decision] || x.decision;
+  const note = x.note ? (x.note.length > 240 ? x.note.slice(0, 239) + "…" : x.note) : "";
+  return `<div class="answered-bar"><span>Answered: <b>${esc(what)}</b> at ${esc(nameOf(t, x.stage) || x.stage || "")}, ${esc(ago(x.t))}, from the ${esc(x.by || "session")}</span>${
+    note ? `<span class="note" title="${esc(x.note)}">Your note: ${esc(note)}</span>` : ""}</div>`;
 }
